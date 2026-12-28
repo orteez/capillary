@@ -183,7 +183,65 @@ const acts = {
   up: () => run(md.move)(-1),
   down: () => run(md.move)(1),
 }
-for (const name of ['heading', 'link', 'bullet', 'number', 'quote', 'code', 'outdent', 'indent', 'image', 'rule']) {
+// --- Photos ---
+
+const picker = $('photo')
+const MAX_IMAGE = 1_000_000
+acts.image = () => picker.click()
+
+// Drawing the picture afresh shrinks it and leaves behind where and how it was taken.
+// An animated GIF would lose its movement, so it goes as it is.
+async function shrink(file) {
+  if (file.type === 'image/gif') {
+    if (file.size > MAX_IMAGE) throw new Error('That GIF is over 1 MB.')
+    return file
+  }
+  const bitmap = await createImageBitmap(file).catch(() => { throw new Error('This browser can’t read that image.') })
+  const canvas = document.createElement('canvas')
+  const context = canvas.getContext('2d')
+  for (let edge = 1600; edge >= 400; edge = Math.round(edge * .75)) {
+    const scale = Math.min(1, edge / Math.max(bitmap.width, bitmap.height))
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale))
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale))
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+    // Screenshots and drawings stay sharp as PNG, when that's small enough.
+    if (file.type === 'image/png') {
+      const png = await new Promise(done => canvas.toBlob(done, 'image/png'))
+      if (png && png.size <= MAX_IMAGE) return png
+    }
+    // JPEG has no see-through parts, so put white behind them rather than black.
+    context.globalCompositeOperation = 'destination-over'
+    context.fillStyle = '#fff'
+    context.fillRect(0, 0, canvas.width, canvas.height)
+    context.globalCompositeOperation = 'source-over'
+    const jpeg = await new Promise(done => canvas.toBlob(done, 'image/jpeg', .82))
+    if (jpeg && jpeg.size <= MAX_IMAGE) return jpeg
+  }
+  throw new Error('That image couldn’t be made small enough.')
+}
+
+picker.addEventListener('change', async () => {
+  const file = picker.files[0]
+  picker.value = ''     // so the same picture can be picked again
+  if (!file) return
+  hideNotice()
+  say('Adding photo…')
+  try {
+    const image = await shrink(file)
+    const res = await post('/api/images', null, { headers: { 'X-Capillary': server.owner, 'Content-Type': image.type }, body: image })
+    const reply = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(reply.error ?? 'The server did not take the image.')
+    say('Photo added')
+    apply(md.photo(body.value, body.selectionStart, body.selectionEnd, reply.url))
+  } catch (error) {
+    if (error.message === 'signed out') return
+    say(dirty ? '…' : 'Saved')
+    // `fetch` fails with a TypeError when there is no connection.
+    notice(error instanceof TypeError ? 'Adding a photo needs a connection.' : error.message, ['OK', hideNotice])
+  }
+})
+
+for (const name of ['heading', 'link', 'bullet', 'number', 'quote', 'code', 'outdent', 'indent', 'rule']) {
   acts[name] = run(md[name])
 }
 
@@ -350,6 +408,7 @@ function choose(i) {
   const { from, to, items } = slash
   closeMenu()
   apply(items[i].make(body.value, from, to))
+  if (items[i].upload) picker.click()
 }
 
 menu.addEventListener('pointerdown', e => e.preventDefault())

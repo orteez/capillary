@@ -73,6 +73,7 @@ test('code, dividers and word count', () => {
   assert.equal(run(md.code, '|a\nb|'), '```\n|a\nb|\n```')
   assert.equal(run(md.rule, 'a|'), 'a\n\n---\n\n|')
   assert.equal(md.words("It's a well-made café, isn’t it? 42"), 7)
+  assert.equal(md.words('![](/media/ada/1f.jpg) [two words](https://a.example/x)'), 2)
 })
 
 const pick = name => (text, caret) => {
@@ -106,4 +107,9 @@ test('choosing an item replaces what was typed and places the caret', () => {
   assert.equal(run(pick('Divider'), '/|'), '---\n\n|')
   assert.equal(run(pick('Link'), 'see /li|'), 'see [|]()')
   assert.match(run(pick('Date'), '/date|'), /^\d{4}-\d\d-\d\d\|$/)
+})
+
+test('a photo gets its own paragraph, and the menu item leaves only the picker to open', () => {
+  assert.equal(run(md.photo, 'one|', '/media/a/b.jpg'), 'one\n\n![](/media/a/b.jpg)|')
+  assert.equal(run(pick('Photo'), '/photo|'), '|')
 })

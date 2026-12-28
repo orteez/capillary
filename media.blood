@@ -1,0 +1,55 @@
+namespace capillary
+
+/// The largest image kept. The editor shrinks photos to fit, and it stays under the size of
+/// request the server accepts.
+pub const MAX_IMAGE: u64 = 1_000_000
+/// How many images one blog may hold.
+pub const MAX_IMAGES: u64 = 200
+
+fn begins(bytes: [u8], start: str) -> bool {
+    if bytes.len < start.len() { return false }
+    for i in 0..start.len() {
+        if bytes[i] != start.byte(i) { return false }
+    }
+    true
+}
+
+/// The file type the bytes say they are, whatever the sender called them.
+pub fn image_kind(bytes: [u8]) -> Option<str> {
+    if bytes.len >= 3 && bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff { return .Some("jpg") }
+    if bytes.len >= 4 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4e && bytes[3] == 0x47 { return .Some("png") }
+    if begins(bytes, "GIF87a") || begins(bytes, "GIF89a") { return .Some("gif") }
+    .None
+}
+
+/// Named by content, so the same picture is kept once and a name can't be guessed.
+pub fn image_name(bytes: [u8], kind: str) -> str {
+    let sum = std.crypto.sha256(bytes)
+    let name: str = ""
+    std.enc.push_hex(mut name, sum, 16)
+    name.push(".$kind")
+    name
+}
+
+/// Only names `image_name` could have made, so a request can't reach any other file.
+pub fn is_image_name(s: str) -> bool {
+    if s.len() != 36 { return false }
+    for i in 0..32 {
+        let c = s.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return false }
+    }
+    s.ends_with(".jpg") || s.ends_with(".png") || s.ends_with(".gif")
+}
+
+pub fn image_type(name: str) -> str {
+    if name.ends_with(".png") { "image/png" } else if name.ends_with(".gif") { "image/gif" } else { "image/jpeg" }
+}
+
+/// Whether readers can see it: something published, or the home page text, uses it.
+pub fn is_published_image(blog: Blog, file: str) -> bool {
+    if blog.intro.contains(file) { return true }
+    for p in blog.posts {
+        if p.live is .Some(live) && live.body.contains(file) { return true }
+    }
+    false
+}

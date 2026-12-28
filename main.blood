@@ -87,7 +87,7 @@ fn run() needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, std.Malfo
     let accounts = load_accounts(dir)?
     let addr = if public { http.ANY_ADDR } else { http.LOOPBACK }
 
-    provide { Store.Files(move accounts, dir.clone()), App(move site) } {
+    provide { Store.Files(move accounts, dir.clone(), "$data/media"), App(move site) } {
         std.sys.Stdio.eprintln("capillary: http://localhost:$port  ")
         let listener = http.listen_on(addr, port.to_u16())?
         defer { std.sys.Net.close(move listener) ?? () }

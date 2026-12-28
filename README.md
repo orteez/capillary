@@ -34,7 +34,7 @@ Names that could pass for part of the site, such as `www`, `admin` or `billing`,
 | `CAPILLARY_INSECURE_COOKIE` | off | `1` for plain http in development. Leave unset behind HTTPS |
 | `CAPILLARY_HOST` | loopback | `0.0.0.0` to listen on the network |
 | `PORT` | `8080` | |
-| `CAPILLARY_DATA` | `data` | `blogs/name.json` per account, and the session key. Back this up |
+| `CAPILLARY_DATA` | `data` | `blogs/name.json` per account, `media/name/` for images, and the session key. Back this up |
 | `CAPILLARY_ASSETS` | `static` | |
 
 ## Deploy
@@ -70,6 +70,9 @@ node --test test/*.test.mjs           # editor text operations
 ## What's here
 
 - Posts and pages in Markdown, a home page, RSS. Readers get no JavaScript.
+- Add photos from the phone with the image button or `/photo`. The editor shrinks them to under 1 MB and
+  drops their location before sending (animated GIFs go as they are). Up to 200 images per blog.
+  Readers can load an image only while something published uses it; otherwise only its writer can.
 - Each blog has a theme, chosen in **Blog settings**: **Paper** (light or dark, the default) or **Blood**
   (dark, red and monospaced, after [blood-lang.org](https://blood-lang.org/)).
 - Writers can change their password, download everything, or delete their blog at `/write/account`.
@@ -88,6 +91,7 @@ node --test test/*.test.mjs           # editor text operations
 | File | |
 |---|---|
 | `blog.blood` | Posts and the rules for changing them |
+| `media.blood` | What may be uploaded, and what it is called |
 | `account.blood` | Writers, names and password hashing |
 | `static/icon.svg` | The logo; the PNGs beside it are the app icons and link preview |
 | `discover.blood` | Tags, and finding blogs and posts |
@@ -108,8 +112,8 @@ node --test test/*.test.mjs           # editor text operations
 
 ## Not yet
 
-Resetting a forgotten password (there is no email), custom domains, image upload (images are linked by
-address), opening the editor with no connection (no service worker), custom themes, search of post
+Resetting a forgotten password (there is no email), custom domains, removing a single uploaded image,
+images in the JSON download, opening the editor with no connection (no service worker), custom themes, search of post
 text, importing an export.
 
 ## Later: AI

@@ -309,3 +309,77 @@ test "a writer picks a theme, and only their readers get it" {
         assert !body_of(http.call(.Get, "/@ada")).contains("/static/theme-")
     }
 }
+
+const GIF: str = "GIF89a-not-really-a-picture"
+
+test "a writer adds an image, readers see it, and it goes when the blog does" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, App(test_site(false)) } {
+        let ada = joined("ada")
+        assert http.call(.Post, "/api/images", "X-Capillary: ada\r\n", GIF).status == 401
+        assert http.call(.Post, "/api/images", ada, GIF).status == 403
+        assert http.call(.Post, "/api/images", as_api(ada, "ada"), "<svg onload=alert(1)>").status == 415
+        let made = http.call(.Post, "/api/images", as_api(ada, "ada"), GIF)
+        assert made.status == 200
+        let reply = body_of(made)
+        let url = "/media/ada/${image_name(std.bytes.of_str(GIF), "gif")}"
+        assert reply.contains(url)
+        // Until something published uses it, only the writer can see it.
+        let bob = joined("bob")
+        assert http.call(.Get, url).status == 404
+        assert http.call(.Get, url, bob).status == 404
+        let mine = http.call(.Get, url, ada)
+        assert mine.status == 200 && body_of(mine) == GIF
+        assert (mine.header("cache-control") ?? "") == "private, no-store"
+
+        assert http.call(.Post, "/write/new", ada).status == 303
+        let draft = "{\"rev\":1,\"title\":\"Pic\",\"body\":\"![]($url)\",\"slug\":\"pic\",\"page\":false}"
+        assert http.call(.Post, "/api/posts/1", as_api(ada, "ada"), draft).status == 200
+        assert http.call(.Get, url).status == 404
+        assert http.call(.Post, "/api/posts/1/publish", as_api(ada, "ada")).status == 200
+        let got = http.call(.Get, url)
+        assert got.status == 200 && body_of(got) == GIF
+        let tag = got.header("etag") ?? ""
+        assert http.call(.Get, url, "If-None-Match: $tag\r\n").status == 304
+        assert http.call(.Post, "/api/posts/1/unpublish", as_api(ada, "ada")).status == 200
+        // Having seen it once is no way back in.
+        assert http.call(.Get, url, "If-None-Match: $tag\r\n").status == 404
+        // The home page text is public too.
+        assert http.call(.Post, "/write/settings", ada, "title=Ada&intro=![]($url)").status == 303
+        assert http.call(.Get, url).status == 200
+        assert http.call(.Get, "/media/ada/../../key").status == 404
+        assert http.call(.Get, "/media/ada/key").status == 404
+        assert http.call(.Post, "/write/account/delete", ada, "current=correct+horse").status == 303
+        assert http.call(.Get, url).status == 404
+    }
+}
+
+test "images are kept on disk, up to a limit, and removed with the account" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("blogs")?
+        provide { Store.Files([], "blogs", "media") } {
+            Store.create(Account.new("ada", "correct horse", [1, 2, 3, 4, 5, 6, 7, 8], 0), 10)?
+            let bytes = std.slice.to_vec(std.bytes.of_str(GIF))
+            Store.add_image("ada", "a.gif", bytes.clone(), 1)?
+            // The same picture again takes no more room.
+            Store.add_image("ada", "a.gif", bytes.clone(), 1)?
+            let full = try {
+                Store.add_image("ada", "b.gif", bytes.clone(), 1)?
+                false
+            } catch {
+                StoreError.Full => true
+                _ => false
+            }
+            assert full
+            assert Store.image("ada", "a.gif").is_some()
+            Store.remove("ada")?
+            assert Store.image("ada", "a.gif").is_none() && !std.sys.Fs.exists("media/ada")?
+        }
+    }
+}
+
+test "a feed gives uploaded images their whole address" {
+    let blog = Blog.empty("My blog")
+    let id = written(mut blog, "First", "![](/media/ada/x.jpg)")?
+    blog.apply(.Publish { id }, 3)?
+    assert feed(blog, "https://ada.blog.example", "https://blog.example").contains("https://blog.example/media/ada/x.jpg")
+}

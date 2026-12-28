@@ -90,6 +90,9 @@ export function image(text, start, end, url = '') {
   return edit(start, end, insert, start + (url ? insert.length : alt.length + 4))
 }
 
+// An uploaded picture gets a paragraph of its own.
+export const photo = (text, start, end, url) => block(`![](${url})`)(text, start, end)
+
 export function rule(text, start, end) {
   const before = text.slice(0, start)
   const lead = !before || before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n'
@@ -142,7 +145,8 @@ export function paste(text, start, end, pasted) {
 }
 
 export function words(text) {
-  return text.match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu)?.length ?? 0
+  // The address of a link or picture isn't writing.
+  return text.replace(/\]\([^)\s]*\)/g, ']').match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu)?.length ?? 0
 }
 
 // --- The "/" menu ---
@@ -187,7 +191,9 @@ export const ITEMS = [
     return edit(c.from, c.to, insert, start, start + 'Column'.length)
   } },
   { name: 'Divider', hint: '---', keys: 'rule line hr', make: block('---\n\n|') },
-  { name: 'Image', hint: '![]', keys: 'picture photo', make: inline('![](|)') },
+  // `upload` asks the editor to open the picker once the query is gone.
+  { name: 'Photo', hint: 'upload', keys: 'picture camera image', upload: true, make: (text, from, to) => edit(from, to, '') },
+  { name: 'Image from an address', hint: '![]', keys: 'picture url', make: inline('![](|)') },
   { name: 'Link', hint: '[]', keys: 'url', make: inline('[|]()') },
   { name: 'Date', hint: 'today', keys: 'now', make: (text, from, to) => edit(from, to, today()) },
 ]

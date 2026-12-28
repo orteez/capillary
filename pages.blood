@@ -89,12 +89,13 @@ pub fn post_page(blog: Blog, base: str, live: Live) -> str {
     public_page(blog, base, live.title, about(live.title, blurb(live.body), "article"), main)
 }
 
-pub fn feed(blog: Blog, home: str) -> str {
+/// `site` is where uploaded images live; a feed reader needs their whole address.
+pub fn feed(blog: Blog, home: str, site: str) -> str {
     let out = "<?xml version=\"1.0\" encoding=\"utf-8\"?><rss version=\"2.0\"><channel><title>${esc(blog.title)}</title><link>${esc(home)}/</link><description>${esc(blog.title)}</description>"
     for p in published(blog) {
         let when = http.format_date(std.time.Timestamp { ns: p.published_at * 1_000_000_000 })
         let url = "${esc(home)}/${p.slug}"
-        out.push("<item><title>${esc(p.title)}</title><link>$url</link><guid>$url</guid><pubDate>$when</pubDate><description>${esc(markdown(p.body))}</description></item>")
+        out.push("<item><title>${esc(p.title)}</title><link>$url</link><guid>$url</guid><pubDate>$when</pubDate><description>${esc(markdown(p.body).replace("src=\"/media/", "src=\"$site/media/"))}</description></item>")
     }
     out.push("</channel></rss>")
     out
@@ -126,7 +127,7 @@ fn contact_line(contact: str) -> str {
 }
 
 pub fn privacy_page(contact: str) -> str {
-    site_page("Privacy", "", "<h1>Privacy</h1><h2>What is stored</h2><p>Your blog name, a salted hash of your password, your posts and drafts, and your blog's settings. No email address is asked for.</p><h2>Cookies and tracking</h2><p>One cookie keeps you signed in, for up to 30 days. There are no analytics, advertising or tracking scripts.</p><h2>On your device</h2><p>The editor keeps a copy of unsaved writing in your browser until the server has it.</p><h2>Visitor addresses</h2><p>Network addresses are held in memory for a few minutes to limit repeated sign-in attempts. The network and proxy in front of this site may keep their own logs.</p><h2>Images in posts</h2><p>Images are loaded from wherever the writer linked them, so that host sees your visit.</p><h2>Leaving</h2><p>Under Account you can download everything you wrote and delete your blog. Copies may remain in backups for a while.</p><h2>Questions</h2><p>${contact_line(contact)}</p>")
+    site_page("Privacy", "", "<h1>Privacy</h1><h2>What is stored</h2><p>Your blog name, a salted hash of your password, your posts and drafts, the images you upload, and your blog's settings. No email address is asked for.</p><h2>Cookies and tracking</h2><p>One cookie keeps you signed in, for up to 30 days. There are no analytics, advertising or tracking scripts.</p><h2>On your device</h2><p>The editor keeps a copy of unsaved writing in your browser until the server has it.</p><h2>Visitor addresses</h2><p>Network addresses are held in memory for a few minutes to limit repeated sign-in attempts. The network and proxy in front of this site may keep their own logs.</p><h2>Images in posts</h2><p>An uploaded image is public while a published post, page or home text uses it. Otherwise only you can see it, signed in. It stays stored until the blog is deleted. The editor removes a photo\'s location and camera details before sending it; animated GIFs are sent as they are. Linked images are loaded from wherever the writer linked them, so that host sees your visit.</p><h2>Leaving</h2><p>Under Account you can download everything you wrote and delete your blog, images included. Copies may remain in backups for a while.</p><h2>Questions</h2><p>${contact_line(contact)}</p>")
 }
 
 pub fn terms_page(contact: str) -> str {
@@ -160,10 +161,11 @@ pub fn missing_in_blog(blog: Blog, base: str) -> str {
 }
 
 /// What the app does, as the landing page tells it. Keep each line true.
-const WRITING: [(str, str); 4] = [
+const WRITING: [(str, str); 5] = [
     ("Type / to insert", "Headings, lists, checklists, tables, code, images, links and today's date."),
     ("Tools above the keyboard", "Format, indent and move lines without leaving your sentence."),
     ("Lists that carry on", "Enter starts the next item. Enter again finishes the list."),
+    ("Photos from your phone", "Shrunk, and stripped of their location, before they are sent."),
     ("Safe when the signal drops", "Your words stay on the phone until they can be saved."),
 ]
 const PUBLISHING: [(str, str); 6] = [
@@ -334,6 +336,7 @@ pub fn editor_page(draft: Draft) -> str {
     out.push("<div id=\"banner\" role=\"alert\" hidden></div>")
     out.push("<div id=\"writing\"><input id=\"title\" placeholder=\"Title\" aria-label=\"Title\" autocomplete=\"off\" enterkeyhint=\"next\"><textarea id=\"body\" placeholder=\"Write… type / to insert\" aria-label=\"Post\" spellcheck=\"true\" autocapitalize=\"sentences\"></textarea></div>")
     out.push("<div id=\"preview\" hidden></div>")
+    out.push("<input type=\"file\" id=\"photo\" accept=\"image/*\" hidden>")
     out.push("<div id=\"slash\" role=\"listbox\" aria-label=\"Insert\" hidden></div>")
     out.push("<details id=\"options\"><summary><span id=\"count\"></span><span>Tags and options</span></summary><div><label>Up to five tags, separated by commas<input id=\"tags\" placeholder=\"walking, birds\" autocapitalize=\"off\"></label><label>Address<input id=\"slug\" placeholder=\"Made from the title\" autocapitalize=\"off\" autocorrect=\"off\"></label><label class=\"check\"><input type=\"checkbox\" id=\"page\"><span>Make this a page<small>Pages sit in your blog's menu, not the post list.</small></span></label><div class=\"row\"><a id=\"view\" hidden>View live</a><button type=\"button\" id=\"unpublish\" hidden>Unpublish</button><button type=\"button\" id=\"delete\" class=\"danger\">Delete</button></div></div></details>")
     out.push("<div class=\"tools\" role=\"toolbar\" aria-label=\"Formatting\">")

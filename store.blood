@@ -18,7 +18,11 @@ pub service Store {
     fn apply(name: str, change: Change, now: i64) -> u64 fails { EditError, std.sys.IoError }
     /// Changes only the password, so a save made meanwhile isn't undone.
     fn set_password(name: str, salt: Vec<u8>, hash: Vec<u8>) fails { std.sys.IoError }
+    /// Removes the account and its images.
     fn remove(name: str) fails { std.sys.IoError }
+    /// Keeps one image for a writer who exists. `limit` is how many they may hold.
+    fn add_image(name: str, file: str, bytes: Vec<u8>, limit: u64) fails { StoreError, std.sys.IoError }
+    fn image(name: str, file: str) -> Option<Vec<u8>>
 }
 
 fn position(accounts: Vec<Account>, name: str) -> Option<u64> {
@@ -55,6 +59,15 @@ fn without(accounts: Vec<Account>, name: str) -> Vec<Account> {
     out
 }
 
+struct Picture { owner: str, file: str, bytes: Vec<u8> }
+
+fn find_picture(all: Vec<Picture>, name: str, file: str) -> Option<Vec<u8>> {
+    for p in all {
+        if p.owner == name && p.file == file { return .Some(p.bytes.clone()) }
+    }
+    .None
+}
+
 fn share(move accounts: Vec<Account>) -> std.sync.Shared<std.sync.Mutex<Vec<Account>>> {
     std.sync.Shared.new_mutex<Vec<Account>>(accounts)
 }
@@ -62,6 +75,7 @@ fn share(move accounts: Vec<Account>) -> std.sync.Shared<std.sync.Mutex<Vec<Acco
 /// Keeps everything in memory, for tests.
 pub layer Store.Memory: Store {
     let all: std.sync.Shared<std.sync.Mutex<Vec<Account>>> = share([])
+    let pictures: std.sync.Shared<std.sync.Mutex<Vec<Picture>>> = std.sync.Shared.new_mutex<Vec<Picture>>([])
 
     fn find(name: str) -> Option<Account> { std.sync.Shared.with_mutex(all, { a => find_in(a, name) }) }
 
@@ -101,7 +115,29 @@ pub layer Store.Memory: Store {
 
     fn remove(name: str) fails { std.sys.IoError } {
         std.sync.Shared.with_mutex(all, { mut a => a = without(a, name) })
+        std.sync.Shared.with_mutex(pictures, { mut p =>
+            let kept: Vec<Picture> = []
+            for x in p {
+                if x.owner != name { kept.push(Picture { owner: x.owner.clone(), file: x.file.clone(), bytes: x.bytes.clone() }) }
+            }
+            p = kept
+        })
     }
+
+    fn add_image(name: str, file: str, bytes: Vec<u8>, limit: u64) fails { StoreError, std.sys.IoError } {
+        if std.sync.Shared.with_mutex(all, { a => position(a, name).is_none() }) { return }
+        std.sync.Shared.with_mutex(pictures, { mut p =>
+            if find_picture(p, name, file).is_some() { return }
+            let held: u64 = 0
+            for x in p {
+                if x.owner == name { held += 1 }
+            }
+            if held >= limit { fail StoreError.Full }
+            p.push(Picture { owner: name.clone(), file: file.clone(), bytes: bytes.clone() })
+        })
+    }
+
+    fn image(name: str, file: str) -> Option<Vec<u8>> { std.sync.Shared.with_mutex(pictures, { p => find_picture(p, name, file) }) }
 }
 
 fn account_path(dir: str, name: str) -> str { "$dir/$name.json" }
@@ -126,9 +162,10 @@ pub fn load_accounts(dir: str) -> Vec<Account> needs { std.sys.Fs } fails { std.
 
 /// One JSON file per account, replaced atomically. Memory changes only once the disk
 /// has the new copy.
-pub layer Store.Files(move initial: Vec<Account>, move path: str): Store needs { std.sys.Fs } {
+pub layer Store.Files(move initial: Vec<Account>, move path: str, move media: str): Store needs { std.sys.Fs } {
     let all: std.sync.Shared<std.sync.Mutex<Vec<Account>>> = share(move initial)
     let dir: str = move path
+    let images: str = move media
 
     fn find(name: str) -> Option<Account> { std.sync.Shared.with_mutex(all, { a => find_in(a, name) }) }
 
@@ -180,9 +217,28 @@ pub layer Store.Files(move initial: Vec<Account>, move path: str): Store needs {
     fn remove(name: str) fails { std.sys.IoError } {
         std.sync.Shared.with_mutex(all, { mut a =>
             if position(a, name).is_some() {
+                if std.sys.Fs.exists("$images/$name")? { std.sys.Fs.remove_tree("$images/$name")? }
                 std.sys.Fs.remove(account_path(dir, name))?
                 a = without(a, name)
             }
         })
+    }
+
+    fn add_image(name: str, file: str, bytes: Vec<u8>, limit: u64) fails { StoreError, std.sys.IoError } {
+        // Under the lock, so two uploads can't pass the limit and a closed blog gets nothing.
+        std.sync.Shared.with_mutex(all, { a =>
+            if position(a, name).is_none() { return }
+            let folder = "$images/$name"
+            std.sys.Fs.make_dir_all(folder)?
+            if std.sys.Fs.exists("$folder/$file")? { return }
+            if std.sys.Fs.list(folder)?.len() >= limit { fail StoreError.Full }
+            // Written aside first, so a half-written picture is never served.
+            std.sys.Fs.write_atomic("$folder/$file", bytes.view_of())?
+        })
+    }
+
+    fn image(name: str, file: str) -> Option<Vec<u8>> {
+        let found = std.sys.Fs.read("$images/$name/$file") catch { _ => return .None }
+        .Some(move found)
     }
 }
