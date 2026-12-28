@@ -1,0 +1,53 @@
+namespace capillary
+
+/// A writer: the name is also the blog's address.
+@derive(std.Json)
+pub struct Account {
+    pub name: str
+    pub salt: Vec<u8>
+    pub hash: Vec<u8>
+    pub created: i64
+    /// Set by the owner. The blog stops being served and the writer is signed out.
+    pub suspended: bool
+    pub blog: Blog
+}
+
+/// Names that would be mistaken for part of the site.
+const RESERVED: [str; 68] = [
+    "www", "api", "write", "admin", "login", "signup", "static", "mail", "app", "root",
+    "support", "help", "internal", "smtp", "ftp", "ns", "discover", "about", "abuse",
+    "account", "accounts", "administrator", "assets", "auth", "billing", "blog", "blogs",
+    "blood", "capillary", "cdn", "contact", "dashboard", "dev", "docs", "email", "feed",
+    "home", "imap", "info", "legal", "localhost", "moderator", "news", "ns1", "ns2",
+    "official", "pay", "payments", "pop", "postmaster", "privacy", "register", "rss",
+    "search", "secure", "security", "settings", "shop", "signin", "signout", "staff",
+    "status", "store", "system", "terms", "test", "webmail", "webmaster",
+]
+
+pub fn is_name(s: str) -> bool {
+    if s.len() < 3 || s.len() > 30 { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (c == '-' && i > 0 && i + 1 < s.len())
+        if !ok { return false }
+    }
+    for r in RESERVED {
+        if s == r { return false }
+    }
+    true
+}
+
+/// Argon2id at OWASP's minimum: 19 MiB, two passes.
+pub fn hash_password(password: str, salt: Vec<u8>) -> Vec<u8> {
+    std.crypto.argon2id(std.bytes.of_str(password), salt, 19_456, 2, 1, 32) catch { _ => [] }
+}
+
+pub fn Account.accepts(account: Account, password: str) -> bool {
+    let given = hash_password(password, account.salt.clone())
+    !given.is_empty() && std.crypto.ct_eq(given, account.hash)
+}
+
+pub fn Account.new(name: str, password: str, salt: Vec<u8>, created: i64) -> Account {
+    let hash = hash_password(password, salt.clone())
+    Account { name: name.clone(), salt: salt.clone(), hash, created, suspended: false, blog: Blog.empty(name) }
+}

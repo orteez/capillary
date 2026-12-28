@@ -1,0 +1,219 @@
+namespace capillary
+
+pub const MAX_TAGS: u64 = 5
+const MAX_TAG: u64 = 30
+const SHOWN_TAGS: u64 = 24
+const SHOWN_POSTS: u64 = 40
+const SHOWN_BLOGS: u64 = 40
+
+/// What Discover needs to know about one listed blog. Post bodies stay in the store.
+pub struct Listing {
+    pub name: str
+    pub title: str
+    pub intro: str
+    /// Newest first.
+    pub posts: Vec<Entry>
+}
+
+pub struct Entry {
+    pub title: str
+    pub slug: str
+    pub tags: Vec<str>
+    pub published_at: i64
+}
+
+/// A post found by Discover, with the blog it is from.
+struct Found { blog: str, name: str, entry: Entry }
+
+struct Tally { tag: str, count: u64 }
+
+/// One tag as it is kept: lowercase letters and digits of any alphabet, joined by dashes.
+pub fn clean_tag(raw: str) -> str {
+    let low = std.text.lower(raw)
+    let out: str = ""
+    let gap = false
+    let from: u64 = 0
+    for i in 0..low.len() {
+        let c = low.byte(i)
+        // Bytes of a longer character are kept as they are.
+        let keep = c >= 128 || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+        if keep {
+            if gap && !out.is_empty() { out.push("-") }
+            gap = false
+            continue
+        }
+        if from < i { out.push(low[from..i]) }
+        from = i + 1
+        gap = true
+    }
+    if from < low.len() { out.push(low[from..]) }
+    if out.len() <= MAX_TAG { return out }
+    let end = out.floor_char_boundary(MAX_TAG)
+    out[0..end].trim().clone()
+}
+
+pub fn clean_tags(raw: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in raw {
+        let tag = clean_tag(r)
+        if out.len() < MAX_TAGS && !tag.is_empty() && !out.contains(tag) { out.push(tag) }
+    }
+    out
+}
+
+/// The entry for a blog that asked to be listed and has something to read.
+pub fn listing_of(account: Account) -> Option<Listing> {
+    if !account.blog.listed || account.suspended { return .None }
+    let posts: Vec<Entry> = []
+    for p in account.blog.posts {
+        if p.live is .Some(live) && !live.page {
+            posts.push(Entry { title: live.title.clone(), slug: live.slug.clone(), tags: live.tags.clone(), published_at: live.published_at })
+        }
+    }
+    if posts.is_empty() { return .None }
+    posts.sort_by({ a, b => b.published_at.cmp(a.published_at) })
+    .Some(Listing { name: account.name.clone(), title: account.blog.title.clone(), intro: account.blog.intro.clone(), posts })
+}
+
+fn has(text: str, wanted: str) -> bool { std.text.lower(text).contains(wanted) }
+
+fn entry_matches(e: Entry, q: str, tag: str) -> bool {
+    if !tag.is_empty() && !e.tags.contains(tag) { return false }
+    if q.is_empty() || has(e.title, q) { return true }
+    for t in e.tags {
+        if t.contains(q) { return true }
+    }
+    false
+}
+
+fn find_posts(all: Vec<Listing>, q: str, tag: str) -> Vec<Found> {
+    let out: Vec<Found> = []
+    for blog in all {
+        for e in blog.posts {
+            if entry_matches(e, q, tag) { out.push(Found { blog: blog.title.clone(), name: blog.name.clone(), entry: e.clone() }) }
+        }
+    }
+    out.sort_by({ a, b => b.entry.published_at.cmp(a.entry.published_at) })
+    out
+}
+
+/// A search finds blogs by name, title or description; a tag finds those that use it.
+fn find_blogs(all: Vec<Listing>, q: str, tag: str) -> Vec<Listing> {
+    let out: Vec<Listing> = []
+    for blog in all {
+        let tagged = tag.is_empty() || blog.posts.any({ e => e.tags.contains(tag) })
+        let named = q.is_empty() || blog.name.contains(q) || has(blog.title, q) || has(blog.intro, q)
+        if tagged && named { out.push(blog.clone()) }
+    }
+    out.sort_by({ a, b => b.posts[0].published_at.cmp(a.posts[0].published_at) })
+    out
+}
+
+fn tally(all: Vec<Listing>) -> Vec<Tally> {
+    let out: Vec<Tally> = []
+    let seen: std.OrderedMap<str, u64> = std.OrderedMap.new()
+    for blog in all {
+        for e in blog.posts {
+            for t in e.tags {
+                let n = seen.get_cloned(t) ?? 0
+                seen.insert(t.clone(), n + 1)
+            }
+        }
+    }
+    seen.for_each({ tag, count => out.push(Tally { tag: tag.clone(), count: count }) })
+    out.sort_by({ a, b => if a.count == b.count { a.tag.cmp(b.tag) } else { b.count.cmp(a.count) } })
+    out
+}
+
+/// The start of a blog's home text, without its Markdown.
+fn blurb(intro: str) -> str {
+    if intro == DEFAULT_INTRO { return "" }
+    let markup = markdown(intro)
+    let plain: str = ""
+    for piece in markup.split("<") {
+        // Each piece after the first starts inside a tag.
+        let at = piece.find(">") catch { _ => {
+            plain.push(piece)
+            continue
+        } }
+        plain.push(piece[at + 1..])
+    }
+    let text = html.decode_entities(plain).replace("\n", " ").trim().clone()
+    if text.len() <= 160 { return text }
+    let end = text.floor_char_boundary(160)
+    "${text[0..end]}…"
+}
+
+pub fn tag_links(tags: Vec<str>, page: str) -> str {
+    if tags.is_empty() { return "" }
+    let out = "<span class=\"tags\">"
+    for t in tags {
+        let query: str = ""
+        std.url.encode_component(mut query, t)
+        out.push("<a href=\"$page?tag=$query\">#${esc(t)}</a> ")
+    }
+    out.push("</span>")
+    out
+}
+
+pub fn discover_page(site: Site, all: Vec<Listing>, raw_q: str, raw_tag: str) -> str {
+    let shown = raw_q.trim().clone()
+    let q = std.text.lower(shown)
+    // "#river" in the box means the tag.
+    if q.starts_with("#") && raw_tag.is_empty() {
+        return discover_page(site, all, "", q)
+    }
+    let tag = clean_tag(raw_tag)
+    let posts = find_posts(all, q, tag)
+    let blogs = find_blogs(all, q, tag)
+
+    let main = "<h1>Discover</h1><form class=\"search\" action=\"/discover\" role=\"search\"><input type=\"search\" name=\"q\" value=\"${esc(shown)}\" placeholder=\"Blogs, posts, #tags\" aria-label=\"Search blogs, posts and tags\" maxlength=\"100\"><button class=\"primary\">Search</button></form>"
+
+    let tags = tally(all)
+    if !tags.is_empty() {
+        main.push("<nav class=\"chips\" aria-label=\"Tags\">")
+        for i in 0..tags.len() {
+            if i >= SHOWN_TAGS && tags[i].tag != tag { continue }
+            let query: str = ""
+            std.url.encode_component(mut query, tags[i].tag)
+            if tags[i].tag == tag {
+                main.push("<a href=\"/discover\" aria-current=\"true\" aria-label=\"${esc(tag)}, chosen. Clear\">#${esc(tag)} ✕</a>")
+            } else {
+                main.push("<a href=\"/discover?tag=$query\">#${esc(tags[i].tag)} <small>${tags[i].count}</small></a>")
+            }
+        }
+        main.push("</nav>")
+    }
+
+    let asked = !q.is_empty() || !tag.is_empty()
+    if posts.is_empty() && blogs.is_empty() {
+        if asked {
+            let what = if tag.is_empty() { "“${esc(shown)}”" } else { "#${esc(tag)}" }
+            main.push("<p class=\"empty\">Nothing found for $what. <a href=\"/discover\">See everything</a></p>")
+        } else {
+            main.push("<p class=\"empty\">No blogs are listed yet. To list yours, publish a post and turn on “List on Discover” in your blog settings.</p>")
+        }
+        return site_page("Discover", "wide", main)
+    }
+
+    main.push("<div class=\"columns\"><section><h2>${if asked { "Posts" } else { "Latest posts" }}</h2>")
+    if posts.is_empty() { main.push("<p class=\"empty\">No matching posts.</p>") }
+    main.push("<ul class=\"found\">")
+    for i in 0..posts.len() {
+        if i >= SHOWN_POSTS { break }
+        let home = esc(site.address(posts[i].name))
+        main.push("<li><a class=\"name\" href=\"$home/${posts[i].entry.slug}\">${esc(posts[i].entry.title)}</a><span class=\"meta\"><a href=\"$home\">${esc(posts[i].blog)}</a> · ${time_tag(posts[i].entry.published_at)}</span>${tag_links(posts[i].entry.tags, "/discover")}</li>")
+    }
+    main.push("</ul></section><section><h2>Blogs</h2>")
+    if blogs.is_empty() { main.push("<p class=\"empty\">No matching blogs.</p>") }
+    main.push("<ul class=\"found\">")
+    for i in 0..blogs.len() {
+        if i >= SHOWN_BLOGS { break }
+        let n = blogs[i].posts.len()
+        let about = blurb(blogs[i].intro)
+        let line = if about.is_empty() { "" } else { "<p>${esc(about)}</p>" }
+        main.push("<li><a class=\"name\" href=\"${esc(site.address(blogs[i].name))}\">${esc(blogs[i].title)}</a><span class=\"meta\">$n ${if n == 1 { "post" } else { "posts" }} · latest ${time_tag(blogs[i].posts[0].published_at)}</span>$line</li>")
+    }
+    main.push("</ul></section></div>")
+    site_page("Discover", "wide", main)
+}

@@ -1,0 +1,47 @@
+/* Blue-black ink on white paper, with one oxblood accent for what can be followed. */
+:root {
+  color-scheme: light dark;
+  --fg: light-dark(#17203a, #e3e7f0);
+  --bg: light-dark(#fff, #10141f);
+  --soft: light-dark(#59617a, #9aa3b8);
+  --line: light-dark(#d9deea, #2b3347);
+  --wash: light-dark(#f1f4f9, #1a2030);
+  --link: light-dark(#a3123f, #ff8ba5);
+}
+body { -webkit-tap-highlight-color: transparent; margin: 0 auto; padding: 1.25rem max(1.25rem, env(safe-area-inset-right)) 3rem max(1.25rem, env(safe-area-inset-left)); max-width: 38rem; font: 1.0625rem/1.65 system-ui, sans-serif; color: var(--fg); background: var(--bg); overflow-wrap: break-word; -webkit-text-size-adjust: 100%; }
+a { color: var(--link); text-underline-offset: .18em; text-decoration-thickness: 1px; }
+a:hover { text-decoration-thickness: 2px; }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; border-radius: 3px; }
+h1, h2, h3 { line-height: 1.2; letter-spacing: -.015em; text-wrap: balance; }
+h1 { font-size: 1.9rem; margin: 0 0 .5rem; }
+h2 { font-size: 1.35rem; margin: 2.25rem 0 .5rem; }
+h3 { font-size: 1.1rem; margin: 1.75rem 0 .4rem; }
+time { font-variant-numeric: tabular-nums; }
+.date, footer, .empty, time { color: var(--soft); }
+
+header.blog { margin-bottom: 2.5rem; }
+.site { display: inline-block; font-size: 1.2rem; font-weight: 700; color: var(--fg); text-decoration: none; }
+header.blog nav { display: flex; flex-wrap: wrap; gap: 0 1.1rem; }
+header.blog nav a { padding: .35rem 0; }
+footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--line); font-size: .9rem; }
+
+/* Title first, then the day, on one line where there's room. */
+.posts { list-style: none; padding: 0; margin: 1.5rem 0; }
+.posts li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1.5rem; padding: .55rem 0; }
+.posts time { font-size: .9rem; line-height: 1.83; }
+.date { margin: 0 0 1.75rem; }
+.tags a { display: inline-block; margin-right: .6rem; padding: .2rem 0; }
+
+img { max-width: 100%; height: auto; border-radius: 4px; }
+pre { overflow-x: auto; padding: .85rem 1rem; background: var(--wash); border-radius: 6px; line-height: 1.5; }
+code { font: .9em ui-monospace, SFMono-Regular, Menlo, monospace; }
+:not(pre) > code { padding: .1em .3em; background: var(--wash); border-radius: 4px; }
+blockquote { margin-inline: 0; padding-left: 1.1rem; border-left: 2px solid var(--link); }
+li { margin: .2rem 0; }
+li:has(> input[type=checkbox]:first-child) { list-style: none; margin-left: -1.4rem; }
+li > input[type=checkbox] { margin: 0 .35rem 0 0; accent-color: var(--link); }
+table { display: block; overflow-x: auto; border-collapse: collapse; }
+td, th { padding: .4rem 1.25rem .4rem 0; border-bottom: 1px solid var(--line); text-align: left; }
+hr { border: 0; border-top: 1px solid var(--line); margin: 2.5rem 0; }
+/* The tap flash is off, so pressed things show it themselves. */
+a:active, button:active, summary:active { opacity: .6; }

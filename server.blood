@@ -1,0 +1,487 @@
+namespace capillary
+
+pub struct Site {
+    /// Signs session cookies.
+    pub key: Vec<u8>
+    /// The public address of the site, such as `https://example.com`.
+    pub base_url: str
+    /// Give each blog its own subdomain of `base_url`. Otherwise they live at `/@name`.
+    pub subdomains: bool
+    /// The writer who can suspend other blogs.
+    pub owner: str
+    /// Required to sign up, unless empty.
+    pub invite: str
+    pub max_blogs: u64
+    /// Read the visitor's address from the proxy in front of us.
+    pub trust_proxy: bool
+    /// Off only for plain-http development.
+    pub secure_cookie: bool
+    pub assets: str
+}
+
+/// The host part of `base_url`, port included.
+fn authority(site: Site) -> str {
+    let at = site.base_url.find("://") catch { _ => return site.base_url.clone() }
+    let rest: view str = site.base_url[at + 3..]
+    rest.to_owned()
+}
+
+fn without_port(host: str) -> str {
+    let end = host.find(":") catch { _ => return host.clone() }
+    let name: view str = host[0..end]
+    name.to_owned()
+}
+
+/// A blog's full address, without the closing slash.
+pub fn Site.address(site: Site, name: str) -> str {
+    if !site.subdomains { return "${site.base_url}/@$name" }
+    site.base_url.replace("://", "://$name.")
+}
+
+/// The blog a request's `Host` names, when blogs have subdomains.
+fn Site.subdomain(site: Site, host: str) -> Option<str> {
+    if !site.subdomains { return .None }
+    let asked = without_port(std.text.ascii_lower_str(host))
+    let suffix = ".${without_port(authority(site))}"
+    if !asked.ends_with(suffix) { return .None }
+    let label: view str = asked[0..asked.len() - suffix.len()]
+    if label == "www" { return .None }
+    .Some(label.to_owned())
+}
+
+/// Recent attempts, by who made them.
+struct Attempt { key: str, since: i64, count: u64 }
+
+const SESSION_SECS: i64 = 2_592_000
+const WINDOW_SECS: i64 = 600
+const MAX_FAILURES: u64 = 10
+const MAX_SIGNUPS: u64 = 5
+const TRACKED: u64 = 2_000
+const COOKIE: str = "capillary"
+
+const HOME: u32 = 0
+const FEED: u32 = 1
+const POST: u32 = 2
+const ASSET: u32 = 3
+const BLOG_HOME: u32 = 4
+const BLOG_FEED: u32 = 5
+const BLOG_POST: u32 = 6
+const LOGIN_FORM: u32 = 7
+const LOGIN: u32 = 8
+const SIGNUP_FORM: u32 = 9
+const SIGNUP: u32 = 10
+const TLS_ASK: u32 = 11
+const DISCOVER: u32 = 23
+// Routes from here need a session.
+const LIST: u32 = 12
+const NEW: u32 = 13
+const EDIT: u32 = 14
+const SETTINGS: u32 = 15
+const LOGOUT: u32 = 16
+const SUSPEND: u32 = 17
+// And from here are the editor's JSON API.
+const SAVE: u32 = 18
+const PUBLISH: u32 = 19
+const UNPUBLISH: u32 = 20
+const DELETE: u32 = 21
+const PREVIEW: u32 = 22
+
+fn new_attempts() -> std.sync.Shared<std.sync.Mutex<Vec<Attempt>>> {
+    std.sync.Shared.new_mutex<Vec<Attempt>>([])
+}
+
+/// Counts one attempt for `key`; false once `limit` have been made in the window.
+fn allow(mut attempts: Vec<Attempt>, key: str, limit: u64, now: i64) -> bool {
+    for i in 0..attempts.len() {
+        if attempts[i].key != key { continue }
+        if now - attempts[i].since > WINDOW_SECS {
+            attempts[i].since = now
+            attempts[i].count = 0
+        }
+        if attempts[i].count >= limit { return false }
+        attempts[i].count += 1
+        return true
+    }
+    // Forget everyone rather than grow without end.
+    if attempts.len() >= TRACKED { attempts.clear() }
+    attempts.push(Attempt { key: key.clone(), since: now, count: 1 })
+    true
+}
+
+fn forgive(mut attempts: Vec<Attempt>, key: str) {
+    for i in 0..attempts.len() {
+        if attempts[i].key == key { attempts[i].count = 0 }
+    }
+}
+
+/// The last `X-Forwarded-For` entry is the one our own proxy wrote.
+fn visitor(site: Site, req: http.Request) -> str {
+    if !site.trust_proxy { return "direct" }
+    let header = req.header("x-forwarded-for") ?? ""
+    let parts = header.split(",")
+    if parts.is_empty() { return "direct" }
+    let last = parts[parts.len() - 1].trim()
+    last.clone()
+}
+
+fn now_secs() -> i64 needs { std.sys.Clock } {
+    std.sys.Clock.wall().ns / 1_000_000_000
+}
+
+fn page_response(status: u16, move body: str) -> http.Response {
+    http.Response.text(status, move body)
+        .with_content_type("text/html; charset=utf-8")
+        .with_header("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' https: data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+        .with_header("X-Content-Type-Options", "nosniff")
+        .with_header("Referrer-Policy", "strict-origin-when-cross-origin")
+}
+
+fn private_page(move body: str) -> http.Response {
+    page_response(200, move body).with_header("Cache-Control", "no-store")
+}
+
+fn redirect(to: str) -> http.Response {
+    http.Response.status(303).with_header("Location", to)
+}
+
+fn not_found() -> http.Response { page_response(404, missing_page()) }
+
+/// An address no route matched. A blog or editor address with a stray closing slash is
+/// sent to the one without it; only those, so the redirect can't leave the site.
+fn unmatched(req: http.Request, move answer: http.Response) -> http.Response {
+    if answer.status != 404 { return answer }
+    let path = std.text.from_utf8_lossy(req.path())
+    if path.ends_with("/") && (path.starts_with("/@") || path == "/write/" || path == "/login/" || path == "/signup/") {
+        let trimmed: view str = path[0..path.len() - 1]
+        return redirect(trimmed.to_owned())
+    }
+    not_found()
+}
+
+fn asset(site: Site, name: str) -> http.Response needs { std.sys.Fs } {
+    // A fixed list, so a request can never name another file.
+    let kind = match name {
+        "style.css" | "write.css" => "text/css; charset=utf-8"
+        "editor.js" | "edit.js" | "signup.js" => "text/javascript; charset=utf-8"
+        "icon.svg" => "image/svg+xml"
+        _ => return not_found()
+    }
+    let text = std.sys.Fs.read_text("${site.assets}/$name") catch { _ => return not_found() }
+    http.Response.text(200, move text).with_content_type(kind).with_header("Cache-Control", "no-cache")
+}
+
+/// The account a blog is served from, unless there is none or it is suspended.
+fn open_account(name: str) -> Option<Account> needs { Store } {
+    let .Some(account) = Store.find(name) else { return .None }
+    if account.suspended { return .None }
+    .Some(move account)
+}
+
+/// Names one password of one account, so a session ends when either is replaced.
+fn fingerprint(account: Account) -> str {
+    let sum: u64 = 0
+    for i in 0..8 {
+        if i < account.salt.len() { sum = sum.wrapping_mul(256).wrapping_add(account.salt[i].to_u64()) }
+    }
+    "${account.created}-$sum"
+}
+
+fn session(site: Site, req: http.Request) -> Option<Account> needs { Store, std.sys.Clock } {
+    let .Some(header) = req.header("cookie") else { return .None }
+    let .Some(value) = http.Cookie.get(header, COOKIE) else { return .None }
+    let .Some(payload) = http.Cookie.verify(site.key, value) else { return .None }
+    let parts = payload.split(" ")
+    if parts.len() != 3 { return .None }
+    let expires = std.num.parse_i64(parts[1]) ?? 0
+    if expires <= now_secs() { return .None }
+    let .Some(account) = open_account(parts[0]) else { return .None }
+    if fingerprint(account) != parts[2] { return .None }
+    .Some(move account)
+}
+
+fn session_cookie(site: Site, value: str, max_age: u64) -> str {
+    let options = http.CookieOptions { secure: site.secure_cookie, max_age: .Some(max_age) }
+    // No `Domain`: the cookie never reaches a blog's subdomain.
+    http.Cookie.format(COOKIE, value, options) ?? ""
+}
+
+fn sign_in(site: Site, account: Account) -> http.Response needs { std.sys.Clock } {
+    let token = http.Cookie.sign(site.key, "${account.name} ${now_secs() + SESSION_SECS} ${fingerprint(account)}")
+    redirect("/write").with_header("Set-Cookie", session_cookie(site, token, SESSION_SECS.to_u64()))
+}
+
+/// Browsers name the page that sent a form or request; it must be this host.
+fn same_origin(req: http.Request) -> bool {
+    let .Some(origin) = req.header("origin") else { return true }
+    let host = req.header("host") ?? ""
+    origin == "https://$host" || origin == "http://$host"
+}
+
+fn body_text(req: http.Request) -> str {
+    std.text.from_utf8_lossy(req.body_bytes())
+}
+
+fn field(pairs: Vec<(str, str)>, name: str) -> str {
+    http.Form.get_cloned(pairs, name) ?? ""
+}
+
+fn query(req: http.Request, name: str) -> str {
+    field(http.Form.parse(std.text.from_utf8_lossy(req.query())), name)
+}
+
+fn path_id(req: http.Request) -> u64 {
+    let text = req.param(0) ?? ""
+    std.num.parse_u64(text) ?? 0
+}
+
+/// A reader's page from one blog: its home (all posts, or those with `tag`), its feed, or
+/// the post at `slug`.
+fn blog_page(site: Site, name: str, route: u32, slug: str, tag: str) -> http.Response needs { Store } {
+    let .Some(account) = open_account(name) else { return not_found() }
+    let base = if site.subdomains { "" } else { "/@${account.name}" }
+    let blog = account.blog.clone()
+    if route == HOME { return page_response(200, home_page(blog, base, clean_tag(tag))) }
+    if route == FEED {
+        return http.Response.text(200, feed(blog, site.address(account.name))).with_content_type("application/rss+xml; charset=utf-8")
+    }
+    for p in blog.posts {
+        if p.live is .Some(live) && live.slug == slug { return page_response(200, post_page(blog, base, live)) }
+    }
+    page_response(404, missing_in_blog(blog, base))
+}
+
+@derive(std.Json)
+struct Failure { error: str, draft: Option<Draft> }
+
+fn find_draft(site: Site, name: str, id: u64) -> Option<Draft> needs { Store } {
+    let .Some(account) = Store.find(name) else { return .None }
+    let i = account.blog.index_of(id) catch { _ => return .None }
+    .Some(Draft.of(account.blog.posts[i], name, site.address(name)))
+}
+
+/// Runs a change on behalf of the editor and answers with the draft as it now stands.
+fn change_draft(site: Site, name: str, id: u64, change: Change) -> http.Response needs { Store, std.sys.Clock } {
+    let (status, message): (u16, str) = try {
+        Store.apply(name, change, now_secs())?
+        (200, "")
+    } catch {
+        EditError.Missing => (404, "This post no longer exists.")
+        EditError.Stale => (409, "This post was changed somewhere else.")
+        EditError.BadSlug => (422, "The address can use a-z, 0-9 and dashes.")
+        EditError.SlugTaken => (422, "Another post already has that address.")
+        EditError.TooBig => (413, "This post is too long.")
+        std.sys.IoError { .. } => (500, "The server couldn't write to disk.")
+    }
+    let draft = find_draft(site, name, id)
+    if status == 200 {
+        if draft is .Some(d) { return http.Response.json(200, d.clone()) }
+        return http.Response.no_content()
+    }
+    http.Response.json(status, Failure { error: message, draft })
+}
+
+@derive(std.Json)
+struct SaveBody { rev: u64, title: str, body: str, slug: str, page: bool, tags: Vec<str> = [] }
+
+@derive(std.Json)
+struct PreviewBody { body: str }
+
+fn save(site: Site, name: str, req: http.Request) -> http.Response needs { Store, std.sys.Clock } {
+    let sent = std.json.decode<SaveBody>(body_text(req)) catch { _ => return http.Response.status(400) }
+    let id = path_id(req)
+    change_draft(site, name, id, .Save { id, rev: sent.rev, title: sent.title.clone(), body: sent.body.clone(), slug: sent.slug.clone(), page: sent.page, tags: sent.tags.clone() })
+}
+
+fn preview(req: http.Request) -> http.Response {
+    let sent = std.json.decode<PreviewBody>(body_text(req)) catch { _ => return http.Response.status(400) }
+    if sent.body.len() > MAX_BODY { return http.Response.status(413) }
+    http.Response.text(200, markdown(sent.body)).with_content_type("text/html; charset=utf-8")
+}
+
+fn example_address(site: Site) -> str { site.address("yourname") }
+
+fn signup(site: Site, req: http.Request) -> http.Response needs { Store, std.sys.Clock, std.sys.Random } {
+    let form = http.Form.parse(body_text(req))
+    let name = std.text.ascii_lower_str(field(form, "name").trim())
+    let password = field(form, "password")
+    let example = example_address(site)
+    let invite = !site.invite.is_empty()
+    if invite && !std.crypto.ct_eq(std.bytes.of_str(field(form, "invite")), std.bytes.of_str(site.invite)) {
+        return page_response(403, signup_page("That invite code isn't right.", name, example, invite))
+    }
+    if !is_name(name) {
+        return page_response(422, signup_page("Use 3 to 30 of a-z, 0-9 and dashes. Some names are reserved.", name, example, invite))
+    }
+    if password.len() < 8 || password.len() > 200 {
+        return page_response(422, signup_page("Use a password of at least 8 characters.", name, example, invite))
+    }
+    if name == site.owner || Store.find(name).is_some() {
+        return page_response(409, signup_page("That name is taken.", name, example, invite))
+    }
+    let salt = std.sys.Random.bytes(16) catch { _ => return http.Response.status(500) }
+    let account = Account.new(name, password, salt, now_secs())
+    account.blog.listed = field(form, "listed") == "1"
+    let status: u16 = try {
+        Store.create(account, site.max_blogs)?
+        200
+    } catch {
+        StoreError.Taken => 409
+        StoreError.Full => 503
+        std.sys.IoError { .. } => 500
+    }
+    if status != 200 {
+        return page_response(status, signup_page("That blog couldn't be created.", name, example, invite))
+    }
+    sign_in(site, account)
+}
+
+/// Every blog, the landing page and the editor.
+pub layer App(move site: Site): http.App needs { Store, std.sys.Clock, std.sys.Fs, std.sys.Random } {
+    let config: Site = move site
+    let attempts: std.sync.Shared<std.sync.Mutex<Vec<Attempt>>> = new_attempts()
+
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", HOME)?
+        b.add(.Get, "/feed.xml", FEED)?
+        b.add(.Get, "/{slug}", POST)?
+        b.add(.Get, "/static/{name}", ASSET)?
+        b.add(.Get, "/@{blog}", BLOG_HOME)?
+        b.add(.Get, "/@{blog}/feed.xml", BLOG_FEED)?
+        b.add(.Get, "/@{blog}/{slug}", BLOG_POST)?
+        b.add(.Get, "/login", LOGIN_FORM)?
+        b.add(.Post, "/login", LOGIN)?
+        b.add(.Get, "/signup", SIGNUP_FORM)?
+        b.add(.Post, "/signup", SIGNUP)?
+        b.add(.Get, "/internal/tls", TLS_ASK)?
+        b.add(.Get, "/discover", DISCOVER)?
+        b.add(.Get, "/write", LIST)?
+        b.add(.Post, "/write/new", NEW)?
+        b.add(.Get, "/write/{id}", EDIT)?
+        b.add(.Post, "/write/settings", SETTINGS)?
+        b.add(.Post, "/write/logout", LOGOUT)?
+        b.add(.Post, "/write/suspend", SUSPEND)?
+        b.add(.Post, "/api/posts/{id}", SAVE)?
+        b.add(.Post, "/api/posts/{id}/publish", PUBLISH)?
+        b.add(.Post, "/api/posts/{id}/unpublish", UNPUBLISH)?
+        b.add(.Post, "/api/posts/{id}/delete", DELETE)?
+        b.add(.Post, "/api/preview", PREVIEW)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(answer) { return unmatched(req, move answer) }
+        let route = req.route_id()
+
+        // A blog's subdomain serves readers and nothing else.
+        if config.subdomain(req.header("host") ?? "") is .Some(name) {
+            if route == ASSET { return asset(config, req.param(0) ?? "") }
+            if route == HOME || route == FEED || route == POST { return blog_page(config, name, route, req.param(0) ?? "", query(req, "tag")) }
+            return not_found()
+        }
+
+        // The site itself.
+        if route == HOME { return page_response(200, landing_page(session(config, req).is_some(), example_address(config))) }
+        if route == ASSET { return asset(config, req.param(0) ?? "") }
+        if route == BLOG_HOME || route == BLOG_FEED || route == BLOG_POST {
+            let name = req.param(0) ?? ""
+            let slug = req.param(1) ?? ""
+            let kind = if route == BLOG_HOME { HOME } else if route == BLOG_FEED { FEED } else { POST }
+            if config.subdomains {
+                if !is_name(name) && name != config.owner { return not_found() }
+                let tail = if kind == HOME { "" } else if kind == FEED { "feed.xml" } else { slug }
+                if !tail.is_empty() && tail != "feed.xml" && !is_slug(tail) { return not_found() }
+                return redirect("${config.address(name)}/$tail")
+            }
+            return blog_page(config, name, kind, slug, query(req, "tag"))
+        }
+        if route == FEED || route == POST { return not_found() }
+        if route == DISCOVER { return page_response(200, discover_page(config, Store.directory(), query(req, "q"), query(req, "tag"))) }
+        // Caddy asks before getting a certificate for a subdomain.
+        if route == TLS_ASK {
+            let domain = query(req, "domain")
+            if domain == without_port(authority(config)) { return http.Response.status(200) }
+            let .Some(name) = config.subdomain(domain) else { return not_found() }
+            return if open_account(name).is_some() { http.Response.status(200) } else { not_found() }
+        }
+
+        if req.method() is .Post && !same_origin(req) { return http.Response.status(403) }
+
+        if route == LOGIN_FORM { return private_page(login_page("", "")) }
+        if route == SIGNUP_FORM { return private_page(signup_page("", "", example_address(config), !config.invite.is_empty())) }
+        if route == SIGNUP {
+            let who = "signup ${visitor(config, req)}"
+            let now = now_secs()
+            if !std.sync.Shared.with_mutex(attempts, { mut a => allow(mut a, who, MAX_SIGNUPS, now) }) {
+                return page_response(429, signup_page("Too many tries. Wait ten minutes.", "", example_address(config), !config.invite.is_empty()))
+            }
+            return signup(config, req)
+        }
+        if route == LOGIN {
+            let form = http.Form.parse(body_text(req))
+            let name = std.text.ascii_lower_str(field(form, "name").trim())
+            let password = field(form, "password")
+            let who = "login ${visitor(config, req)} $name"
+            let now = now_secs()
+            if !std.sync.Shared.with_mutex(attempts, { mut a => allow(mut a, who, MAX_FAILURES, now) }) {
+                return page_response(429, login_page("Too many tries. Wait ten minutes.", name))
+            }
+            if password.len() <= 200 && open_account(name) is .Some(account) && account.accepts(password) {
+                std.sync.Shared.with_mutex(attempts, { mut a => forgive(mut a, who) })
+                return sign_in(config, account)
+            }
+            return page_response(401, login_page("That name or password isn't right.", name))
+        }
+
+        // Everything below is a signed-in writer's, and acts on their own blog only.
+        let api = route >= SAVE
+        let .Some(account) = session(config, req) else {
+            return if api { http.Response.status(401) } else { redirect("/login") }
+        }
+        let name = account.name.clone()
+        // Another site can't add this header. Naming the writer also stops a tab left open
+        // for one account from saving into another.
+        if api && (req.header("x-capillary") ?? "") != name { return http.Response.status(if req.header("x-capillary").is_none() { 403 } else { 401 }) }
+
+        if route == LIST {
+            let others: Vec<Account> = []
+            if name == config.owner {
+                for other in Store.names() {
+                    if other != name && Store.find(other) is .Some(a) { others.push(a.clone()) }
+                }
+            }
+            return private_page(list_page(account, config.address(name), others))
+        }
+        if route == EDIT {
+            let id = path_id(req)
+            let .Some(draft) = find_draft(config, name, id) else { return redirect("/write") }
+            return private_page(editor_page(draft))
+        }
+        if route == NEW {
+            let id = Store.apply(name, .Create, now_secs()) catch { _ => return redirect("/write") }
+            return redirect("/write/$id")
+        }
+        if route == SETTINGS {
+            let form = http.Form.parse(body_text(req))
+            // Browsers send form line breaks as CRLF.
+            let intro = field(form, "intro").replace("\r\n", "\n")
+            Store.apply(name, .Settings { title: field(form, "title"), intro, listed: field(form, "listed") == "1" }, now_secs()) catch { _ => return http.Response.status(413) }
+            return redirect("/write")
+        }
+        if route == LOGOUT { return redirect("/").with_header("Set-Cookie", session_cookie(config, "", 0)) }
+        if route == SUSPEND {
+            if name != config.owner { return http.Response.status(403) }
+            let target = field(http.Form.parse(body_text(req)), "name")
+            if target != name && Store.find(target) is .Some(found) {
+                let other = found.clone()
+                other.suspended = !other.suspended
+                Store.put(other) catch { _ => return http.Response.status(500) }
+            }
+            return redirect("/write")
+        }
+        if route == SAVE { return save(config, name, req) }
+        if route == PREVIEW { return preview(req) }
+        let id = path_id(req)
+        if route == PUBLISH { return change_draft(config, name, id, .Publish { id }) }
+        if route == UNPUBLISH { return change_draft(config, name, id, .Unpublish { id }) }
+        change_draft(config, name, id, .Delete { id })
+    }
+}

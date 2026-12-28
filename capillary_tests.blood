@@ -1,0 +1,242 @@
+namespace capillary
+
+priv fn written(mut blog: Blog, title: str, body: str) -> u64 fails { EditError } {
+    let id = blog.apply(.Create, 1)?
+    blog.apply(.Save { id, rev: 1, title: title.clone(), body: body.clone(), slug: "", page: false, tags: [] }, 2)?
+    id
+}
+
+test "slugs are plain lowercase words" {
+    assert slugify("Hello, World!") == "hello-world"
+    assert slugify("  It's 2027  ") == "its-2027"
+    assert slugify("✨") == ""
+}
+
+test "readers see a draft only once it is published, and edits wait for the next publish" {
+    let blog = Blog.empty("My blog")
+    let id = written(mut blog, "First", "one")?
+    assert !home_page(blog, "", "").contains("First")
+    blog.apply(.Publish { id }, 100)?
+    assert home_page(blog, "", "").contains("href=\"/first\"")
+    blog.apply(.Save { id, rev: blog.posts[0].rev, title: "Renamed", body: "two", slug: "first", page: false, tags: [] }, 200)?
+    assert blog.posts[0].has_changes()
+    assert !home_page(blog, "", "").contains("Renamed")
+    blog.apply(.Publish { id }, 300)?
+    assert home_page(blog, "", "").contains("Renamed")
+    let .Some(live) = blog.posts[0].live else { fail EditError.Missing }
+    assert live.published_at == 100 && live.updated_at == 300
+}
+
+test "a save from an old copy is refused and changes nothing" {
+    let blog = Blog.empty("My blog")
+    let id = written(mut blog, "First", "one")?
+    let refused = try blog.apply(.Save { id, rev: 1, title: "Old", body: "old", slug: "", page: false, tags: [] }, 3)
+    assert refused.is_err()
+    assert blog.posts[0].body == "one"
+}
+
+test "posts with the same title get their own addresses" {
+    let blog = Blog.empty("My blog")
+    let a = written(mut blog, "Same", "a")?
+    blog.apply(.Publish { id: a }, 3)?
+    let b = written(mut blog, "Same", "b")?
+    blog.apply(.Publish { id: b }, 4)?
+    let c = written(mut blog, "Write", "c")?
+    blog.apply(.Publish { id: c }, 5)?
+    assert blog.posts[1].slug == "same-2"
+    assert blog.posts[2].slug == "write-2"
+}
+
+test "New reuses an untouched draft" {
+    let blog = Blog.empty("My blog")
+    assert blog.apply(.Create, 1)? == blog.apply(.Create, 2)?
+}
+
+test "Markdown can't smuggle in scripts" {
+    let out = markdown("<script>alert(1)</script>\n\n[x](javascript:alert(1))")
+    assert !out.contains("<script>")
+    assert !out.contains("javascript:")
+}
+
+test "a blog survives being written out and read back" {
+    let blog = Blog.empty("My blog")
+    let id = written(mut blog, "First", "one\n\"quoted\"")?
+    blog.apply(.Publish { id }, 3)?
+    let back = std.json.decode<Blog>(std.json.encode(blog))?
+    assert back.posts[0].body == "one\n\"quoted\""
+    assert back.posts[0].live.is_some()
+}
+
+priv fn test_site(subdomains: bool) -> Site {
+    Site {
+        key: std.bytes.of_str("k"),
+        base_url: "https://blog.example",
+        subdomains,
+        owner: "owner",
+        invite: "",
+        max_blogs: 10,
+        trust_proxy: true,
+        secure_cookie: true,
+        assets: "static",
+    }
+}
+
+const FORM: str = "Content-Type: application/x-www-form-urlencoded\r\n"
+
+/// Signs up `name` and returns the headers its session sends.
+priv fn joined(name: str) -> str needs { http.App } {
+    let made = http.call(.Post, "/signup", FORM, "name=$name&password=correct+horse")
+    assert made.status == 303
+    let set = made.header("set-cookie") ?? ""
+    assert set.contains("HttpOnly") && set.contains("Secure") && !set.contains("Domain")
+    let end = set.find(";") catch { _ => return "" }
+    let pair: view str = set[0..end]
+    "Cookie: $pair\r\n"
+}
+
+priv fn as_api(cookie: str, name: str) -> str {
+    let headers = cookie.clone()
+    headers.push("X-Capillary: $name\r\n")
+    headers
+}
+
+const POST_BODY: str = "{\"rev\":1,\"title\":\"Hi\",\"body\":\"**there**\",\"slug\":\"\",\"page\":false}"
+
+test "names that could pass for part of the site are refused" {
+    assert is_name("ada") && is_name("a-b-2")
+    assert !is_name("ab") && !is_name("-ab") && !is_name("ab-") && !is_name("www") && !is_name("billing") && !is_name("webmaster") && !is_name("capillary") && is_name("owner") && !is_name("a.b") && !is_name("Ada")
+}
+
+test "a new writer publishes to their own path, and only they can change it" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, App(test_site(false)) } {
+        assert http.call(.Get, "/write").status == 303
+        assert http.call(.Post, "/api/posts/1/publish", "X-Capillary: ada\r\n").status == 401
+        let ada = joined("ada")
+        let bob = joined("bob")
+        assert http.call(.Post, "/signup", FORM, "name=ada&password=another+one").status == 409
+        assert http.call(.Post, "/login", FORM, "name=ada&password=wrong+wrong").status == 401
+        assert http.call(.Post, "/login", FORM, "name=ada&password=correct+horse").status == 303
+
+        assert http.call(.Post, "/write/new", ada).status == 303
+        assert http.call(.Post, "/api/posts/1/publish", ada).status == 403
+        // A tab left open for another account can't save into this one.
+        assert http.call(.Post, "/api/posts/1", as_api(bob, "ada"), POST_BODY).status == 401
+        // Nor can another site's page.
+        let foreign = as_api(ada, "ada")
+        foreign.push("Origin: https://evil.blog.example\r\n")
+        assert http.call(.Post, "/api/posts/1", foreign, POST_BODY).status == 403
+        // Bob has no post 1.
+        assert http.call(.Post, "/api/posts/1", as_api(bob, "bob"), POST_BODY).status == 404
+
+        assert http.call(.Post, "/api/posts/1", as_api(ada, "ada"), POST_BODY).status == 200
+        assert http.call(.Post, "/api/posts/1", as_api(ada, "ada"), POST_BODY).status == 409
+        assert http.call(.Get, "/@ada/hi").status == 404
+        assert http.call(.Post, "/api/posts/1/publish", as_api(ada, "ada")).status == 200
+        assert http.call(.Get, "/@ada").status == 200
+        assert http.call(.Get, "/@ada/hi").status == 200
+        assert http.call(.Get, "/@ada/feed.xml").status == 200
+        assert http.call(.Get, "/@bob/hi").status == 404
+        assert http.call(.Get, "/write/1", ada).status == 200
+        assert http.call(.Get, "/static/key").status == 404
+        assert http.call(.Post, "/write/suspend", bob, "name=ada").status == 403
+    }
+}
+
+test "links to a blog work, and dead addresses get a page" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, App(test_site(false)) } {
+        let ada = joined("ada")
+        let list = http.call(.Get, "/write", ada)
+        assert body_of(list).contains("href=\"https://blog.example/@ada\"")
+        assert body_of(http.call(.Get, "/@ada")).contains("href=\"/@ada\">Home")
+        assert (http.call(.Get, "/@ada/").header("location") ?? "") == "/@ada"
+        for path in ["/nope", "/a/b/c", "/@nobody", "/@ada/nope", "//evil.test/"] {
+            let missing = http.call(.Get, path)
+            assert missing.status == 404
+            assert body_of(missing).contains("Page not found")
+        }
+    }
+}
+
+test "each blog has its own subdomain, which serves readers only" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, App(test_site(true)) } {
+        let ada = joined("ada")
+        assert http.call(.Post, "/write/new", ada).status == 303
+        assert http.call(.Post, "/api/posts/1", as_api(ada, "ada"), POST_BODY).status == 200
+        assert http.call(.Post, "/api/posts/1/publish", as_api(ada, "ada")).status == 200
+        let host = "Host: ada.blog.example\r\n"
+        assert http.call(.Get, "/", host).status == 200
+        assert http.call(.Get, "/hi", host).status == 200
+        assert http.call(.Get, "/login", host).status == 404
+        assert http.call(.Get, "/write", host).status == 404
+        assert http.call(.Get, "/", "Host: nobody.blog.example\r\n").status == 404
+        assert (http.call(.Get, "/@ada/hi", "Host: blog.example\r\n").header("location") ?? "") == "https://ada.blog.example/hi"
+        assert http.call(.Get, "/internal/tls?domain=ada.blog.example").status == 200
+        assert http.call(.Get, "/internal/tls?domain=nobody.blog.example").status == 404
+        assert http.call(.Get, "/internal/tls?domain=elsewhere.test").status == 404
+    }
+}
+
+test "too many wrong passwords close the door for one visitor, not for all" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, App(test_site(false)) } {
+        let _ada = joined("ada")
+        let guesser = as_api(FORM, "x")
+        guesser.push("X-Forwarded-For: 10.0.0.9\r\n")
+        for _ in 0..10 {
+            let _wrong = http.call(.Post, "/login", guesser, "name=ada&password=nope+nope")
+        }
+        assert http.call(.Post, "/login", guesser, "name=ada&password=correct+horse").status == 429
+        assert http.call(.Post, "/login", FORM, "name=ada&password=correct+horse").status == 303
+    }
+}
+
+priv fn body_of(response: http.Response) -> str {
+    std.text.from_utf8_lossy(response.body.as_bytes())
+}
+
+test "tags are tidied, and at most five are kept" {
+    assert clean_tag(" #River  Walks! ") == "river-walks"
+    assert clean_tag("Café") == "café"
+    assert clean_tag("#,!") == ""
+    assert clean_tags(["Birds", "#birds", "", "a", "b", "c", "d", "e"]) == ["birds", "a", "b", "c", "d"]
+    assert clean_tag("éééééééééééééééééééé").len() <= 30
+}
+
+test "a blog saved before tags and Discover still loads, unlisted" {
+    let old = "{\"title\":\"T\",\"intro\":\"i\",\"next_id\":2,\"posts\":[{\"id\":1,\"rev\":1,\"title\":\"a\",\"body\":\"b\",\"slug\":\"a\",\"page\":false,\"updated_at\":1,\"live\":{\"title\":\"a\",\"body\":\"b\",\"slug\":\"a\",\"page\":false,\"published_at\":1,\"updated_at\":1}}]}"
+    let blog = std.json.decode<Blog>(old)?
+    assert !blog.listed && blog.posts[0].tags.is_empty() && !blog.posts[0].has_changes()
+}
+
+const TAGGED: str = "{\"rev\":1,\"title\":\"A morning <walk>\",\"body\":\"secret body\",\"slug\":\"walk\",\"page\":false,\"tags\":[\"Birds\",\"River walks\"]}"
+
+test "Discover finds listed blogs by search and tag, and nobody else's" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, App(test_site(false)) } {
+        let ada = joined("ada")
+        assert http.call(.Post, "/write/new", ada).status == 303
+        assert http.call(.Post, "/api/posts/1", as_api(ada, "ada"), TAGGED).status == 200
+        let listed = "title=Ada+Notes&intro=I+am+**Ada**&listed=1"
+        assert http.call(.Post, "/write/settings", ada, listed).status == 303
+        // A draft isn't found, even in a listed blog.
+        assert !body_of(http.call(.Get, "/discover")).contains("Ada Notes")
+        assert http.call(.Post, "/api/posts/1/publish", as_api(ada, "ada")).status == 200
+
+        let all = body_of(http.call(.Get, "/discover"))
+        assert all.contains("Ada Notes") && all.contains("I am Ada") && !all.contains("**")
+        assert all.contains("A morning &lt;walk&gt;") && !all.contains("<walk>")
+        for found in ["/discover?q=MORNING", "/discover?q=ada", "/discover?q=river", "/discover?tag=birds", "/discover?tag=river-walks", "/discover?q=%23birds"] {
+            assert body_of(http.call(.Get, found)).contains("/@ada")
+        }
+        for none in ["/discover?q=zebra", "/discover?tag=bird", "/discover?q=secret", "/discover?q=morning&tag=other"] {
+            assert !body_of(http.call(.Get, none)).contains("/@ada")
+        }
+        assert !body_of(http.call(.Get, "/discover?q=%3Cscript%3E")).contains("<script>")
+
+        // The blog's own page for a tag.
+        assert body_of(http.call(.Get, "/@ada?tag=birds")).contains("href=\"/@ada/walk\"")
+        assert !body_of(http.call(.Get, "/@ada?tag=cats")).contains("href=\"/@ada/walk\"")
+
+        assert http.call(.Post, "/write/settings", ada, "title=Ada+Notes&intro=x").status == 303
+        assert !body_of(http.call(.Get, "/discover")).contains("Ada Notes")
+        assert http.call(.Get, "/@ada/walk").status == 200
+    }
+}

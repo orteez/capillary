@@ -1,0 +1,214 @@
+namespace capillary
+
+/// What readers see: a copy of the draft taken when it was published.
+@derive(std.Json, Eq)
+pub struct Live {
+    pub title: str
+    pub body: str
+    pub slug: str
+    pub page: bool
+    pub tags: Vec<str> = []
+    pub published_at: i64
+    pub updated_at: i64
+}
+
+/// A post or page. The draft fields are what the editor changes; readers only get `live`.
+@derive(std.Json)
+pub struct Post {
+    pub id: u64
+    /// Goes up on every change to the draft. A save must name the one it started from.
+    pub rev: u64
+    pub title: str
+    pub body: str
+    pub slug: str
+    /// Pages are listed in the nav instead of the post list.
+    pub page: bool
+    pub tags: Vec<str> = []
+    pub updated_at: i64
+    pub live: Option<Live>
+}
+
+@derive(std.Json)
+pub struct Blog {
+    pub title: str
+    pub intro: str
+    /// Shown on Discover, if the writer asked for it.
+    pub listed: bool = false
+    pub next_id: u64
+    pub posts: Vec<Post>
+}
+
+pub enum Change {
+    Create
+    Save { id: u64, rev: u64, title: str, body: str, slug: str, page: bool, tags: Vec<str> }
+    Publish { id: u64 }
+    Unpublish { id: u64 }
+    Delete { id: u64 }
+    Settings { title: str, intro: str, listed: bool }
+}
+
+@derive(Copy)
+pub enum EditError {
+    Missing
+    /// The draft changed since the writer's copy was read.
+    Stale
+    BadSlug
+    SlugTaken
+    /// Past what one blog may hold.
+    TooBig
+}
+
+pub const DEFAULT_INTRO: str = "Hello. This is my blog."
+pub const MAX_POSTS: u64 = 500
+pub const MAX_BODY: u64 = 200_000
+pub const MAX_TITLE: u64 = 300
+pub const MAX_INTRO: u64 = 20_000
+
+pub fn Blog.empty(title: str) -> Blog {
+    Blog { title: title.clone(), intro: DEFAULT_INTRO, next_id: 1, posts: [] }
+}
+
+pub fn Blog.index_of(blog: Blog, id: u64) -> u64 fails { EditError } {
+    for i in 0..blog.posts.len() {
+        if blog.posts[i].id == id { return i }
+    }
+    fail .Missing
+}
+
+fn is_reserved(slug: str) -> bool {
+    slug == "write" || slug == "api" || slug == "static" || slug == "login" || slug == "signup" || slug == "admin" || slug == "internal" || slug == "discover"
+}
+
+pub fn is_slug(s: str) -> bool {
+    if s.is_empty() || s.len() > 80 { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        let ok = (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'
+        if !ok { return false }
+    }
+    !is_reserved(s)
+}
+
+/// Lowercase ASCII letters and digits joined by single dashes.
+pub fn slugify(title: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let gap = false
+    for i in 0..title.len() {
+        let c = std.text.ascii_lower(title.byte(i))
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+            if gap && !out.is_empty() { out.push_byte('-') }
+            gap = false
+            out.push_byte(c)
+            if out.len() >= 60 { break }
+        } else if c != '\'' {
+            gap = true
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Whether another post already answers, or will answer, at `slug`.
+fn slug_taken(blog: Blog, slug: str, except: u64) -> bool {
+    for p in blog.posts {
+        if p.id == except { continue }
+        if p.slug == slug { return true }
+        if p.live is .Some(live) && live.slug == slug { return true }
+    }
+    false
+}
+
+fn free_slug(blog: Blog, post: Post) -> str {
+    let base = slugify(post.title)
+    if base.is_empty() { base = "post" }
+    if is_slug(base) && !slug_taken(blog, base, post.id) { return base }
+    loop (n: u64 = 2) {
+        let next = "$base-$n"
+        if !slug_taken(blog, next, post.id) { break next }
+        continue(n + 1)
+    }
+}
+
+/// Applies one change and returns the id it touched (0 for settings).
+pub fn Blog.apply(mut blog: Blog, change: Change, now: i64) -> u64 fails { EditError } {
+    match change {
+        .Create => {
+            // Reuse an untouched draft, so tapping "New" twice doesn't pile up blanks.
+            for p in blog.posts {
+                if p.title.is_empty() && p.body.is_empty() && p.live.is_none() { return p.id }
+            }
+            if blog.posts.len() >= MAX_POSTS { fail .TooBig }
+            let id = blog.next_id
+            blog.next_id += 1
+            blog.posts.push(Post { id, rev: 1, title: "", body: "", slug: "", page: false, updated_at: now, live: .None })
+            id
+        }
+        .Save { id, rev, title, body, slug, page, tags } => {
+            let i = blog.index_of(id)?
+            if blog.posts[i].rev != rev { fail .Stale }
+            if title.len() > MAX_TITLE || body.len() > MAX_BODY { fail .TooBig }
+            if !slug.is_empty() {
+                if !is_slug(slug) { fail .BadSlug }
+                if slug_taken(blog, slug, id) { fail .SlugTaken }
+            }
+            blog.posts[i].title = title.clone()
+            blog.posts[i].body = body.clone()
+            blog.posts[i].slug = slug.clone()
+            blog.posts[i].page = page
+            blog.posts[i].tags = clean_tags(tags)
+            blog.posts[i].rev += 1
+            blog.posts[i].updated_at = now
+            id
+        }
+        .Publish { id } => {
+            let i = blog.index_of(id)?
+            if blog.posts[i].slug.is_empty() {
+                let slug = free_slug(blog, blog.posts[i])
+                blog.posts[i].slug = slug
+                blog.posts[i].rev += 1
+            }
+            let first: i64 = now
+            if blog.posts[i].live is .Some(old) { first = old.published_at }
+            let live = Live {
+                title: blog.posts[i].title.clone(),
+                body: blog.posts[i].body.clone(),
+                slug: blog.posts[i].slug.clone(),
+                page: blog.posts[i].page,
+                tags: blog.posts[i].tags.clone(),
+                published_at: first,
+                updated_at: now,
+            }
+            blog.posts[i].live = .Some(move live)
+            id
+        }
+        .Unpublish { id } => {
+            let i = blog.index_of(id)?
+            blog.posts[i].live = .None
+            id
+        }
+        .Delete { id } => {
+            let i = blog.index_of(id)?
+            let kept: Vec<Post> = []
+            for j in 0..blog.posts.len() {
+                if j != i { kept.push(blog.posts[j].clone()) }
+            }
+            blog.posts = kept
+            id
+        }
+        .Settings { title, intro, listed } => {
+            if title.len() > MAX_TITLE || intro.len() > MAX_INTRO { fail .TooBig }
+            blog.title = title.clone()
+            blog.intro = intro.clone()
+            blog.listed = listed
+            0
+        }
+    }
+}
+
+/// Whether the draft differs from what readers see.
+pub fn Post.has_changes(post: Post) -> bool {
+    if post.live is .Some(live) {
+        live.title != post.title || live.body != post.body || live.slug != post.slug || live.page != post.page || live.tags != post.tags
+    } else {
+        false
+    }
+}

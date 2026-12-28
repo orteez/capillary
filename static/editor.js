@@ -1,0 +1,404 @@
+import * as md from './edit.js'
+
+const $ = id => document.getElementById(id)
+const title = $('title'), body = $('body'), slug = $('slug'), page = $('page'), tags = $('tags')
+const status = $('status'), banner = $('banner'), preview = $('preview')
+
+const server = JSON.parse(document.body.dataset.draft)
+const id = server.id
+const key = `capillary:${server.owner}:${id}`
+let rev = server.rev       // the server revision this copy started from
+let dirty = false          // typed since the server last had it
+let conflict = null        // the server's copy, while the writer chooses
+let flags = server
+
+const splitTags = () => tags.value.split(/[,#]/).map(t => t.trim()).filter(Boolean)
+const fields = () => ({ title: title.value, body: body.value, slug: slug.value.trim(), page: page.checked, tags: splitTags() })
+
+function show(draft) {
+  title.value = draft.title
+  body.value = draft.body
+  slug.value = draft.slug
+  page.checked = draft.page
+  tags.value = (draft.tags ?? []).join(', ')
+  count()
+}
+
+// --- Keeping the writing safe: on this phone first, then on the server. ---
+
+const store = {
+  get() { try { return JSON.parse(localStorage.getItem(key)) } catch { return null } },
+  set(value) { try { localStorage.setItem(key, JSON.stringify(value)) } catch { /* full or private */ } },
+  drop() { try { localStorage.removeItem(key) } catch { /* private */ } },
+}
+const keep = () => dirty ? store.set({ rev, ...fields() }) : store.drop()
+
+let localTimer, serverTimer, sending = null
+
+function changed() {
+  dirty = true
+  count()
+  say('…')
+  clearTimeout(localTimer)
+  localTimer = setTimeout(keep, 200)
+  clearTimeout(serverTimer)
+  serverTimer = setTimeout(save, 900)
+}
+
+function say(text) { status.textContent = text }
+
+async function post(path, data, options = {}) {
+  const res = await fetch(path, {
+    method: 'POST',
+    headers: { 'X-Capillary': server.owner, 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+    ...options,
+  })
+  if (res.status === 401) {
+    keep()
+    say('Signed out. Saved on this phone.')
+    notice('Sign in again to keep saving.', ['Sign in', () => location.assign('/login')])
+    throw new Error('signed out')
+  }
+  return res
+}
+
+// One save at a time, so each starts from the revision the last one made.
+function save() {
+  clearTimeout(serverTimer)
+  if (sending) return sending.then(save)
+  if (!dirty || conflict) return Promise.resolve(!dirty)
+  const sent = fields()
+  sending = (async () => {
+    try {
+      // `keepalive` lets a save outlive the page, but only for small bodies.
+      const small = new Blob([JSON.stringify(sent)]).size < 60_000
+      const res = await post(`/api/posts/${id}`, { rev, ...sent }, { keepalive: small })
+      const reply = await res.json().catch(() => ({}))
+      if (res.status === 409) return clash(reply.draft)
+      if (!res.ok) {
+        say('Not saved')
+        notice(reply.error ?? 'The server did not accept the save.')
+        return false
+      }
+      rev = reply.rev
+      flags = reply
+      dirty = JSON.stringify(fields()) !== JSON.stringify(sent)
+      keep()
+      hideNotice()
+      say(dirty ? '…' : 'Saved')
+      actions()
+      if (dirty) serverTimer = setTimeout(save, 900)
+      return true
+    } catch (error) {
+      if (error.message !== 'signed out') say('Offline. Saved on this phone.')
+      return false
+    } finally {
+      sending = null
+    }
+  })()
+  return sending
+}
+
+function clash(theirs) {
+  conflict = theirs
+  keep()
+  say('Not saved')
+  notice('This post was also changed somewhere else.',
+    ['Keep mine', () => { rev = theirs.rev; conflict = null; hideNotice(); changed() }],
+    ['Use theirs', () => { rev = theirs.rev; flags = theirs; conflict = null; dirty = false; store.drop(); show(theirs); hideNotice(); say('Saved'); actions() }])
+  return false
+}
+
+function notice(text, ...choices) {
+  banner.replaceChildren(text, ...choices.map(([label, run]) => {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.textContent = label
+    button.onclick = run
+    return button
+  }))
+  banner.hidden = false
+}
+const hideNotice = () => { banner.hidden = true }
+
+// --- Editing ---
+
+// Every programmatic change goes through here. `insertText` keeps the browser's own
+// undo history, which setting `value` would throw away.
+function apply(change) {
+  if (!change) return false
+  const { from, to, insert, start, end } = change
+  const top = body.scrollTop
+  body.focus()
+  body.setSelectionRange(from, to)
+  const command = insert ? 'insertText' : 'delete'
+  if (from !== to || insert) {
+    if (!document.execCommand(command, false, insert)) {
+      body.setRangeText(insert, from, to, 'end')
+      changed()
+    }
+  }
+  body.setSelectionRange(start, end)
+  body.scrollTop = top
+  revealCaret()
+  return true
+}
+
+// Scrolls the textarea so the caret line stays above the toolbar.
+let mirror
+function revealCaret() {
+  if (!mirror) {
+    mirror = document.createElement('div')
+    mirror.className = 'mirror'
+    mirror.setAttribute('aria-hidden', 'true')
+    document.body.append(mirror)
+  }
+  mirror.style.width = `${body.clientWidth}px`
+  mirror.textContent = body.value.slice(0, body.selectionEnd)
+  const marker = document.createElement('span')
+  marker.textContent = '\u200b'
+  mirror.append(marker)
+  const top = marker.offsetTop, bottom = top + marker.offsetHeight
+  if (bottom > body.scrollTop + body.clientHeight) body.scrollTop = bottom - body.clientHeight + 8
+  else if (top < body.scrollTop) body.scrollTop = Math.max(0, top - 8)
+}
+
+const run = change => (...more) => apply(change(body.value, body.selectionStart, body.selectionEnd, ...more))
+// The button types the "/" that opens the menu, for keyboards that hide it.
+function insert() {
+  const { selectionStart: start, selectionEnd: end, value } = body
+  const space = start && !/\s/.test(value[start - 1]) ? ' ' : ''
+  dismissed = null
+  apply({ from: start, to: end, insert: `${space}/`, start: start + space.length + 1, end: start + space.length + 1 })
+  updateMenu()
+}
+
+const acts = {
+  insert,
+  undo: () => { body.focus(); document.execCommand('undo') },
+  redo: () => { body.focus(); document.execCommand('redo') },
+  bold: () => run(md.wrap)('**'),
+  italic: () => run(md.wrap)('*'),
+  up: () => run(md.move)(-1),
+  down: () => run(md.move)(1),
+}
+for (const name of ['heading', 'link', 'bullet', 'number', 'quote', 'code', 'outdent', 'indent', 'image', 'rule']) {
+  acts[name] = run(md[name])
+}
+
+const tools = document.querySelector('.tools')
+// Don't let a tap take the focus, or the keyboard drops.
+tools.addEventListener('pointerdown', e => e.preventDefault())
+tools.addEventListener('mousedown', e => e.preventDefault())
+tools.addEventListener('click', e => {
+  const act = e.target.closest('button')?.dataset.act
+  if (act) acts[act]()
+})
+
+// `beforeinput` rather than `keydown`: Android keyboards don't report which key.
+body.addEventListener('beforeinput', e => {
+  if (e.isComposing || (e.inputType !== 'insertLineBreak' && e.inputType !== 'insertParagraph')) return
+  if (slash) { e.preventDefault(); choose(slash.at); return }
+  const change = md.newline(body.value, body.selectionStart, body.selectionEnd)
+  if (!change) return
+  e.preventDefault()
+  apply(change)
+})
+
+body.addEventListener('paste', e => {
+  const change = md.paste(body.value, body.selectionStart, body.selectionEnd, e.clipboardData.getData('text/plain'))
+  if (!change) return
+  e.preventDefault()
+  apply(change)
+})
+
+body.addEventListener('keydown', e => {
+  if (!(e.metaKey || e.ctrlKey) || e.altKey) return
+  const act = { b: 'bold', i: 'italic', k: 'link' }[e.key.toLowerCase()]
+  if (act) { e.preventDefault(); acts[act]() }
+})
+addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save() }
+})
+
+title.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); body.focus(); body.setSelectionRange(0, 0) }
+})
+
+for (const field of [title, body, slug, page, tags]) field.addEventListener('input', changed)
+
+function count() {
+  const n = md.words(body.value)
+  $('count').textContent = [`${n} ${n === 1 ? 'word' : 'words'}`, ...splitTags().map(t => `#${t}`)].join(' ')
+}
+
+// --- Preview and publishing ---
+
+$('preview-toggle').onclick = async e => {
+  const button = e.currentTarget
+  if (!preview.hidden) {
+    preview.hidden = true
+    $('writing').hidden = tools.hidden = false
+    button.textContent = 'Preview'
+    button.setAttribute('aria-pressed', 'false')
+    return
+  }
+  try {
+    const res = await post('/api/preview', { body: body.value })
+    if (!res.ok) throw new Error('preview')
+    // The server escapes raw HTML in Markdown.
+    preview.innerHTML = await res.text()
+    const heading = document.createElement('h1')
+    heading.textContent = title.value || 'Untitled'
+    preview.prepend(heading)
+    preview.hidden = false
+    $('writing').hidden = tools.hidden = true
+    button.textContent = 'Write'
+    button.setAttribute('aria-pressed', 'true')
+  } catch {
+    notice('Preview needs a connection.', ['OK', hideNotice])
+  }
+}
+
+function actions() {
+  const publish = $('publish')
+  publish.textContent = !flags.published ? 'Publish' : flags.changed ? 'Update' : 'Published'
+  publish.disabled = flags.published && !flags.changed && !dirty
+  $('unpublish').hidden = !flags.published
+  const view = $('view')
+  view.hidden = !flags.published
+  if (flags.published) view.href = flags.live_url
+}
+// An edit re-arms the button before the save comes back.
+addEventListener('input', () => { if (flags.published) { $('publish').disabled = false; $('publish').textContent = 'Update' } })
+
+async function act(what, done) {
+  if (!await save()) return
+  try {
+    const res = await post(`/api/posts/${id}/${what}`, {})
+    const reply = res.status === 204 ? {} : await res.json()
+    if (!res.ok) return notice(reply.error)
+    done(reply)
+  } catch {
+    say('Offline. Try again.')
+  }
+}
+const settled = text => reply => { rev = reply.rev; flags = reply; slug.value = reply.slug; tags.value = reply.tags.join(', '); count(); say(text); actions() }
+
+$('publish').onclick = () => {
+  if (!title.value.trim()) { notice('Add a title before publishing.'); title.focus(); return }
+  act('publish', settled('Published'))
+}
+$('unpublish').onclick = () => act('unpublish', settled('Unpublished'))
+
+// Two taps rather than a dialog, which would drop the keyboard.
+let armed
+$('delete').onclick = e => {
+  const button = e.currentTarget
+  if (!armed) {
+    button.textContent = 'Tap again to delete'
+    armed = setTimeout(() => { armed = null; button.textContent = 'Delete' }, 3000)
+    return
+  }
+  clearTimeout(armed)
+  act('delete', () => { dirty = false; store.drop(); location.assign('/write') })
+}
+
+// --- The "/" menu ---
+
+// Docked above the toolbar rather than at the caret: it can't run off a small screen.
+const menu = $('slash')
+let slash = null           // { from, to, items, at } while open
+let dismissed = null       // where the writer closed it, so it stays closed
+
+function closeMenu() {
+  slash = null
+  menu.hidden = true
+  body.removeAttribute('aria-activedescendant')
+}
+
+function drawMenu() {
+  menu.replaceChildren(...slash.items.map((item, i) => {
+    const option = document.createElement('button')
+    option.type = 'button'
+    option.id = `slash-${i}`
+    option.setAttribute('role', 'option')
+    option.setAttribute('aria-selected', String(i === slash.at))
+    const hint = document.createElement('span')
+    hint.textContent = item.hint
+    option.append(item.name, hint)
+    option.onclick = () => choose(i)
+    return option
+  }))
+  menu.hidden = false
+  body.setAttribute('aria-activedescendant', `slash-${slash.at}`)
+  menu.children[slash.at].scrollIntoView({ block: 'nearest' })
+}
+
+function updateMenu() {
+  const found = document.activeElement === body && body.selectionStart === body.selectionEnd &&
+    md.slashQuery(body.value, body.selectionStart)
+  if (!found) { dismissed = null; return closeMenu() }
+  const items = md.slashItems(found.query)
+  if (!items.length || found.from === dismissed) return closeMenu()
+  slash = { ...found, items, at: slash?.from === found.from ? Math.min(slash.at, items.length - 1) : 0 }
+  drawMenu()
+}
+
+function choose(i) {
+  const { from, to, items } = slash
+  closeMenu()
+  apply(items[i].make(body.value, from, to))
+}
+
+menu.addEventListener('pointerdown', e => e.preventDefault())
+menu.addEventListener('mousedown', e => e.preventDefault())
+body.addEventListener('input', updateMenu)
+body.addEventListener('blur', closeMenu)
+document.addEventListener('selectionchange', () => { if (slash) updateMenu() })
+body.addEventListener('keydown', e => {
+  if (!slash || e.isComposing) return
+  const step = { ArrowDown: 1, ArrowUp: -1 }[e.key]
+  if (step) slash.at = (slash.at + step + slash.items.length) % slash.items.length
+  else if (e.key === 'Enter' || e.key === 'Tab') return e.preventDefault(), choose(slash.at)
+  else if (e.key === 'Escape') { dismissed = slash.from; return closeMenu() }
+  else return
+  e.preventDefault()
+  drawMenu()
+})
+
+// --- Fitting above the keyboard ---
+
+// iOS keeps the layout full height behind the keyboard, so size to what's visible.
+const view = window.visualViewport
+function fit() {
+  if (!view || view.scale > 1.01) return
+  document.body.style.height = `${view.height}px`
+  scrollTo(0, 0)
+  document.body.classList.toggle('keyboard', innerHeight - view.height > 120 || view.height < 500)
+  if (document.activeElement === body) revealCaret()
+}
+view?.addEventListener('resize', fit)
+view?.addEventListener('scroll', fit)
+
+addEventListener('online', save)
+addEventListener('pagehide', () => { keep(); save() })
+document.addEventListener('visibilitychange', () => { if (document.hidden) { keep(); save() } })
+addEventListener('beforeunload', () => keep())
+
+// --- Opening ---
+
+show(server)
+const mine = store.get()
+if (mine && JSON.stringify([mine.title, mine.body, mine.slug, mine.page, mine.tags ?? []]) !== JSON.stringify([server.title, server.body, server.slug, server.page, server.tags])) {
+  show(mine)
+  dirty = true
+  if (mine.rev === server.rev) { say('Restored from this phone'); save() } else clash(server)
+} else {
+  store.drop()
+  say('Saved')
+}
+actions()
+fit()
+if (!title.value && !body.value) title.focus()

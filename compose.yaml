@@ -1,0 +1,38 @@
+# Settings come from .env (copy .env.example).
+#   docker compose up -d --build                    # app on 127.0.0.1:8080, bring your own HTTPS
+#   docker compose --profile https up -d --build    # plus Caddy, with a certificate for DOMAIN
+services:
+  app:
+    build: .
+    image: capillary
+    restart: unless-stopped
+    environment:
+      CAPILLARY_PASSWORD: ${CAPILLARY_PASSWORD:?set it in .env}
+      CAPILLARY_URL: ${CAPILLARY_URL:-http://localhost:8080}
+      CAPILLARY_SUBDOMAINS: ${CAPILLARY_SUBDOMAINS:-}
+      CAPILLARY_OWNER: ${CAPILLARY_OWNER:-owner}
+      CAPILLARY_INVITE_CODE: ${CAPILLARY_INVITE_CODE:-}
+      CAPILLARY_MAX_BLOGS: ${CAPILLARY_MAX_BLOGS:-100}
+      # Both ways in are through a proxy that reports the visitor's address.
+      CAPILLARY_TRUST_PROXY: "1"
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - data:/data
+
+  https:
+    image: caddy:2
+    profiles: [https]
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - caddy:/data
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on: [app]
+
+volumes:
+  data:
+  caddy:

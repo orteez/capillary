@@ -1,0 +1,143 @@
+namespace capillary
+
+pub enum StoreError {
+    Taken
+    Full
+}
+
+/// Every writer's account and blog. Each is kept whole, so one writer's save touches only
+/// their own file.
+pub service Store {
+    fn find(name: str) -> Option<Account>
+    fn names() -> Vec<str>
+    /// The blogs that asked to be on Discover.
+    fn directory() -> Vec<Listing>
+    fn create(account: Account, limit: u64) fails { StoreError, std.sys.IoError }
+    /// Writes back an account that already exists.
+    fn put(account: Account) fails { std.sys.IoError }
+    fn apply(name: str, change: Change, now: i64) -> u64 fails { EditError, std.sys.IoError }
+}
+
+fn position(accounts: Vec<Account>, name: str) -> Option<u64> {
+    for i in 0..accounts.len() {
+        if accounts[i].name == name { return .Some(i) }
+    }
+    .None
+}
+
+fn find_in(accounts: Vec<Account>, name: str) -> Option<Account> {
+    let .Some(i) = position(accounts, name) else { return .None }
+    .Some(accounts[i].clone())
+}
+
+fn names_in(accounts: Vec<Account>) -> Vec<str> {
+    let out: Vec<str> = []
+    for a in accounts { out.push(a.name.clone()) }
+    out
+}
+
+fn directory_in(accounts: Vec<Account>) -> Vec<Listing> {
+    let out: Vec<Listing> = []
+    for a in accounts {
+        if listing_of(a) is .Some(l) { out.push(l.clone()) }
+    }
+    out
+}
+
+fn share(move accounts: Vec<Account>) -> std.sync.Shared<std.sync.Mutex<Vec<Account>>> {
+    std.sync.Shared.new_mutex<Vec<Account>>(accounts)
+}
+
+/// Keeps everything in memory, for tests.
+pub layer Store.Memory: Store {
+    let all: std.sync.Shared<std.sync.Mutex<Vec<Account>>> = share([])
+
+    fn find(name: str) -> Option<Account> { std.sync.Shared.with_mutex(all, { a => find_in(a, name) }) }
+
+    fn names() -> Vec<str> { std.sync.Shared.with_mutex(all, { a => names_in(a) }) }
+
+    fn directory() -> Vec<Listing> { std.sync.Shared.with_mutex(all, { a => directory_in(a) }) }
+
+    fn create(account: Account, limit: u64) fails { StoreError, std.sys.IoError } {
+        std.sync.Shared.with_mutex(all, { mut a =>
+            if position(a, account.name).is_some() { fail StoreError.Taken }
+            if a.len() >= limit { fail StoreError.Full }
+            a.push(account.clone())
+        })
+    }
+
+    fn put(account: Account) fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(all, { mut a =>
+            if position(a, account.name) is .Some(i) { a[i] = account.clone() }
+        })
+    }
+
+    fn apply(name: str, change: Change, now: i64) -> u64 fails { EditError, std.sys.IoError } {
+        std.sync.Shared.with_mutex(all, { mut a =>
+            let .Some(i) = position(a, name) else { fail EditError.Missing }
+            a[i].blog.apply(change, now)?
+        })
+    }
+}
+
+fn account_path(dir: str, name: str) -> str { "$dir/$name.json" }
+
+fn write_account(dir: str, account: Account) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let text = std.json.encode(account)
+    std.sys.Fs.write_atomic(account_path(dir, account.name), std.bytes.of_str(text))?
+}
+
+/// Reads every account. A file that can't be read or parsed stops the program rather
+/// than being written over.
+pub fn load_accounts(dir: str) -> Vec<Account> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    std.sys.Fs.make_dir_all(dir)?
+    let out: Vec<Account> = []
+    for entry in std.sys.Fs.list(dir)? {
+        if !entry.name.ends_with(".json") { continue }
+        let text = std.sys.Fs.read_text("$dir/${entry.name}")?
+        out.push(std.json.decode<Account>(text)?)
+    }
+    out
+}
+
+/// One JSON file per account, replaced atomically. Memory changes only once the disk
+/// has the new copy.
+pub layer Store.Files(move initial: Vec<Account>, move path: str): Store needs { std.sys.Fs } {
+    let all: std.sync.Shared<std.sync.Mutex<Vec<Account>>> = share(move initial)
+    let dir: str = move path
+
+    fn find(name: str) -> Option<Account> { std.sync.Shared.with_mutex(all, { a => find_in(a, name) }) }
+
+    fn names() -> Vec<str> { std.sync.Shared.with_mutex(all, { a => names_in(a) }) }
+
+    fn directory() -> Vec<Listing> { std.sync.Shared.with_mutex(all, { a => directory_in(a) }) }
+
+    fn create(account: Account, limit: u64) fails { StoreError, std.sys.IoError } {
+        std.sync.Shared.with_mutex(all, { mut a =>
+            if position(a, account.name).is_some() { fail StoreError.Taken }
+            if a.len() >= limit { fail StoreError.Full }
+            write_account(dir, account)?
+            a.push(account.clone())
+        })
+    }
+
+    fn put(account: Account) fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(all, { mut a =>
+            if position(a, account.name) is .Some(i) {
+                write_account(dir, account)?
+                a[i] = account.clone()
+            }
+        })
+    }
+
+    fn apply(name: str, change: Change, now: i64) -> u64 fails { EditError, std.sys.IoError } {
+        std.sync.Shared.with_mutex(all, { mut a =>
+            let .Some(i) = position(a, name) else { fail EditError.Missing }
+            let next = a[i].clone()
+            let id = next.blog.apply(change, now)?
+            write_account(dir, next)?
+            a[i] = next
+            id
+        })
+    }
+}
