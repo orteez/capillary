@@ -22,7 +22,7 @@ pub fn time_tag(secs: i64) -> str {
 }
 
 fn head(title: str, app: bool) -> str {
-    "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content\"><meta name=\"color-scheme\" content=\"light dark\"><title>${esc(title)}</title><link rel=\"icon\" href=\"/static/icon.svg\"><link rel=\"stylesheet\" href=\"/static/style.css\">${if app { "<link rel=\"stylesheet\" href=\"/static/write.css\">" } else { "" }}"
+    "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content\"><meta name=\"color-scheme\" content=\"light dark\"><title>${esc(title)}</title><link rel=\"icon\" href=\"/static/icon.svg\"><link rel=\"apple-touch-icon\" href=\"/static/apple-touch-icon.png\"><link rel=\"manifest\" href=\"/static/site.webmanifest\"><meta name=\"theme-color\" content=\"#ffffff\" media=\"(prefers-color-scheme: light)\"><meta name=\"theme-color\" content=\"#10141f\" media=\"(prefers-color-scheme: dark)\"><link rel=\"stylesheet\" href=\"/static/style.css\">${if app { "<link rel=\"stylesheet\" href=\"/static/write.css\">" } else { "" }}"
 }
 
 /// A blog's home: "/" on its own subdomain, "/@name" (no closing slash) otherwise.
@@ -42,8 +42,8 @@ fn nav(blog: Blog, base: str) -> str {
     out
 }
 
-fn public_page(blog: Blog, base: str, title: str, main: str) -> str {
-    "${head(title, false)}<link rel=\"alternate\" type=\"application/rss+xml\" href=\"$base/feed.xml\"></head><body>${nav(blog, base)}<main>$main</main><footer><a href=\"$base/feed.xml\">RSS</a></footer></body></html>"
+fn public_page(blog: Blog, base: str, title: str, meta: str, main: str) -> str {
+    "${head(title, false)}$meta<link rel=\"alternate\" type=\"application/rss+xml\" href=\"$base/feed.xml\"></head><body>${nav(blog, base)}<main>$main</main><footer><a href=\"$base/feed.xml\">RSS</a></footer></body></html>"
 }
 
 /// Published posts (not pages), newest first.
@@ -74,7 +74,7 @@ pub fn home_page(blog: Blog, base: str, tag: str) -> str {
     }
     main.push("</ul>")
     if shown == 0 { main.push("<p class=\"empty\">No posts here yet.</p>") }
-    public_page(blog, base, blog.title, main)
+    public_page(blog, base, blog.title, about(blog.title, blurb(blog.intro), "website"), main)
 }
 
 pub fn post_page(blog: Blog, base: str, live: Live) -> str {
@@ -83,7 +83,7 @@ pub fn post_page(blog: Blog, base: str, live: Live) -> str {
     main.push(markdown(live.body))
     main.push("</article>")
     if !live.tags.is_empty() && !live.page { main.push("<p>${tag_links(live.tags, home_link(base))}</p>") }
-    public_page(blog, base, live.title, main)
+    public_page(blog, base, live.title, about(live.title, blurb(live.body), "article"), main)
 }
 
 pub fn feed(blog: Blog, home: str) -> str {
@@ -97,17 +97,52 @@ pub fn feed(blog: Blog, home: str) -> str {
     out
 }
 
-/// The mark: one line that branches.
-const MARK: str = r#"<svg class="mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" aria-hidden="true"><path stroke-width="2.4" d="M12 22v-7"/><path stroke-width="1.9" d="M12 15c0-4-5-4-5-8M12 15c0-4 5-4 5-8"/><path stroke-width="1.4" d="M7 7c0-2-3-2-3-5M7 7c0-2 2.500-2 2.500-5M17 7c0-2 3-2 3-5M17 7c0-2-2.500-2-2.500-5"/></svg>"#
+/// The mark: a drop with a branching vessel in it.
+const MARK: str = r#"<svg class="mark" viewBox="12 6 40 53" aria-hidden="true"><path fill="currentColor" d="M32 8C32 8 50 28.5 50 39a18 18 0 0 1-36 0C14 28.5 32 8 32 8Z"/><path class="vein" fill="none" stroke-linecap="round" stroke-width="5" d="M32 59V42c0-7-7.500-6-7.500-13M32 42c0-7 7.500-6 7.500-13"/></svg>"#
+
+/// How a page describes itself to search engines and link previews.
+fn about(title: str, description: str, kind: str) -> str {
+    "<meta name=\"description\" content=\"${esc(description)}\"><meta property=\"og:title\" content=\"${esc(title)}\"><meta property=\"og:description\" content=\"${esc(description)}\"><meta property=\"og:type\" content=\"$kind\"><meta property=\"og:site_name\" content=\"capillary\">"
+}
 
 fn site_header(links: str) -> str {
     "<header class=\"top\"><a class=\"brand\" href=\"/\">${MARK}capillary</a><nav aria-label=\"Site\">$links</nav></header>"
 }
 
 /// A page of the site itself, rather than of one blog.
-pub fn site_page(title: str, class: str, main: str) -> str {
+pub fn site_page(title: str, class: str, main: str) -> str { site_page_with(title, class, "", main) }
+
+fn site_page_with(title: str, class: str, meta: str, main: str) -> str {
     let links = "<a href=\"/discover\">Discover</a><a href=\"/write\">Write</a>"
-    "${head(title, true)}</head><body class=\"plain $class\">${site_header(links)}<main>$main</main></body></html>"
+    "${head(title, true)}$meta</head><body class=\"plain $class\">${site_header(links)}<main>$main</main><footer class=\"legal\"><a href=\"/privacy\">Privacy</a> <a href=\"/terms\">Terms</a> <span>Built using <a href=\"https://github.com/anomalyco/blood\">Blood</a></span></footer></body></html>"
+}
+
+/// How to reach whoever runs the site, if they said.
+fn contact_line(contact: str) -> str {
+    if contact.is_empty() { "Contact the person who runs this site." } else { "Write to ${esc(contact)}." }
+}
+
+pub fn privacy_page(contact: str) -> str {
+    site_page("Privacy", "", "<h1>Privacy</h1><h2>What is stored</h2><p>Your blog name, a salted hash of your password, your posts and drafts, and your blog's settings. No email address is asked for.</p><h2>Cookies and tracking</h2><p>One cookie keeps you signed in, for up to 30 days. There are no analytics, advertising or tracking scripts.</p><h2>On your device</h2><p>The editor keeps a copy of unsaved writing in your browser until the server has it.</p><h2>Visitor addresses</h2><p>Network addresses are held in memory for a few minutes to limit repeated sign-in attempts. The network and proxy in front of this site may keep their own logs.</p><h2>Images in posts</h2><p>Images are loaded from wherever the writer linked them, so that host sees your visit.</p><h2>Leaving</h2><p>Under Account you can download everything you wrote and delete your blog. Copies may remain in backups for a while.</p><h2>Questions</h2><p>${contact_line(contact)}</p>")
+}
+
+pub fn terms_page(contact: str) -> str {
+    site_page("Terms", "", "<h1>Terms</h1><p>What you write stays yours. You allow this site to store it and to show what you publish.</p><h2>Don't publish</h2><ul><li>Anything illegal, or that infringes someone else's rights.</li><li>Harassment, threats, or other people's private information.</li><li>Malware, phishing, spam or impersonation.</li></ul><h2>Enforcement</h2><p>The person who runs this site may suspend a blog that breaks these rules.</p><h2>No warranty</h2><p>The service is offered as it is, and may change or stop. Keep your own copy of anything you can't lose.</p><h2>Report a problem</h2><p>${contact_line(contact)}</p>")
+}
+
+/// Password, export and deletion. The owner's password comes from the server's settings,
+/// so it can't be changed or the blog deleted here.
+pub fn account_page(name: str, is_owner: bool, message: str, saved: bool) -> str {
+    let out = "<h1>Account</h1>${problem(message)}"
+    if saved { out.push("<p class=\"hint\" role=\"status\">Password changed. Other devices have been signed out.</p>") }
+    out.push("<p>Signed in as <strong>${esc(name)}</strong>. <a href=\"/write\">Back to your posts</a></p><h2>Your writing</h2><p><a class=\"button\" href=\"/write/account/export\">Download everything (JSON)</a></p>")
+    if is_owner {
+        out.push("<h2>Password</h2><p class=\"hint\">The owner's password is set with CAPILLARY_PASSWORD on the server.</p>")
+    } else {
+        out.push("<h2>Change password</h2><form method=\"post\" action=\"/write/account/password\"><label>Current password<input type=\"password\" name=\"current\" autocomplete=\"current-password\" required></label><label>New password<input type=\"password\" name=\"password\" minlength=\"8\" autocomplete=\"new-password\" required></label><button class=\"primary\">Change password</button></form>")
+        out.push("<h2>Delete your blog</h2><details><summary>Delete this blog for good</summary><form method=\"post\" action=\"/write/account/delete\"><p>Every post and draft is removed. This can't be undone.</p><label>Your password<input type=\"password\" name=\"current\" autocomplete=\"current-password\" required></label><button class=\"danger\">Delete my blog</button></form></details>")
+    }
+    site_page("Account", "narrow", out)
 }
 
 /// For an address that leads nowhere on the site itself.
@@ -118,7 +153,7 @@ pub fn missing_page() -> str {
 /// For an address that leads nowhere within a blog, keeping the blog's own header.
 pub fn missing_in_blog(blog: Blog, base: str) -> str {
     let home = home_link(base)
-    public_page(blog, base, "Page not found", "<h1>Page not found</h1><p>There is nothing at this address.</p><p><a href=\"$home\">Back to the blog</a></p>")
+    public_page(blog, base, "Page not found", "", "<h1>Page not found</h1><p>There is nothing at this address.</p><p><a href=\"$home\">Back to the blog</a></p>")
 }
 
 /// What the app does, as the landing page tells it. Keep each line true.
@@ -128,11 +163,12 @@ const WRITING: [(str, str); 4] = [
     ("Lists that carry on", "Enter starts the next item. Enter again finishes the list."),
     ("Safe when the signal drops", "Your words stay on the phone until they can be saved."),
 ]
-const PUBLISHING: [(str, str); 4] = [
+const PUBLISHING: [(str, str); 5] = [
     ("An address of your own", "Pick a name and your blog is there."),
     ("Edit in private", "Readers see changes only when you press Update."),
     ("Posts and pages", "Posts are listed by date. Pages sit in your blog's menu."),
     ("Two devices, one post", "If it changed somewhere else, you choose which copy to keep."),
+    ("Take it with you", "Download everything you wrote, or delete your blog."),
 ]
 const READING: [(str, str); 4] = [
     ("Discover", "Readers search blogs, posts and tags. Being listed is up to you."),
@@ -149,7 +185,7 @@ fn feature_group(title: str, items: [(str, str)]) -> str {
 }
 
 /// The front page of the whole site.
-pub fn landing_page(signed_in: bool, example: str) -> str {
+pub fn landing_page(signed_in: bool, example: str, base_url: str) -> str {
     let next = if signed_in {
         "<a class=\"button primary\" href=\"/write\">Go to your posts</a>"
     } else {
@@ -159,8 +195,9 @@ pub fn landing_page(signed_in: bool, example: str) -> str {
     let phone = "<div class=\"phone\" role=\"img\" aria-label=\"The editor on a phone, with the insert menu open\"><div class=\"phone-bar\"><span>‹ Posts</span><small>Saved</small><b>Publish</b></div><p class=\"phone-title\">A morning walk</p><p>Went out while the street was still blue.</p><p class=\"typed\">/</p><ul><li><span>Heading</span><code>##</code></li><li><span>Bulleted list</span><code>-</code></li><li><span>Checklist</span><code>- [ ]</code></li><li><span>Table</span><code>grid</code></li></ul></div>"
     let main = "<div class=\"hero\"><div><h1>Write on your phone. Publish at your own address.</h1><p class=\"lead\">capillary is a small, fast home for a blog. Yours would be at <span class=\"address\">${esc(example)}</span></p><p class=\"actions\">$next</p></div>$phone</div>"
     main.push("<h2>What it does</h2><div class=\"features\">${feature_group("Write", WRITING)}${feature_group("Publish", PUBLISHING)}${feature_group("Be read", READING)}</div>")
-    main.push("<footer>Built using <a href=\"https://github.com/anomalyco/blood\">Blood</a></footer>")
-    site_page("capillary", "wide", main)
+    let meta = about("capillary", "Write on your phone. Publish at your own address.", "website")
+    meta.push("<meta property=\"og:url\" content=\"${esc(base_url)}/\"><meta property=\"og:image\" content=\"${esc(base_url)}/static/og.png\"><meta name=\"twitter:card\" content=\"summary_large_image\">")
+    site_page_with("capillary", "wide", meta, main)
 }
 
 /// A problem with what was sent, if there is one.
@@ -213,7 +250,7 @@ pub fn list_page(account: Account, address: str, others: Vec<Account>) -> str {
         }
         out.push("</ul></details>")
     }
-    out.push("<form class=\"leave\" method=\"post\" action=\"/write/logout\"><button>Sign out</button></form></main></body></html>")
+    out.push("<p><a href=\"/write/account\">Account</a></p><form class=\"leave\" method=\"post\" action=\"/write/logout\"><button>Sign out</button></form></main></body></html>")
     out
 }
 

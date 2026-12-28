@@ -29,6 +29,7 @@ Names that could pass for part of the site, such as `www`, `admin` or `billing`,
 | `CAPILLARY_SUBDOMAINS` | off | `1` for a subdomain per blog. Needs wildcard DNS |
 | `CAPILLARY_INVITE_CODE` | none | If set, sign-up asks for it |
 | `CAPILLARY_MAX_BLOGS` | `100` | |
+| `CAPILLARY_CONTACT` | none | Shown on `/privacy` and `/terms` for questions and reports |
 | `CAPILLARY_TRUST_PROXY` | off | `1` behind a proxy that sets `X-Forwarded-For`, so limits are per visitor |
 | `CAPILLARY_INSECURE_COOKIE` | off | `1` for plain http in development. Leave unset behind HTTPS |
 | `CAPILLARY_HOST` | loopback | `0.0.0.0` to listen on the network |
@@ -69,6 +70,7 @@ node --test test/           # editor text operations
 ## What's here
 
 - Posts and pages in Markdown, a home page, RSS. Readers get no JavaScript.
+- Writers can change their password, download everything, or delete their blog at `/write/account`.
 - Drafts autosave. Readers see changes only after **Publish** / **Update**.
 - The editor keeps a copy on the phone until the server has it, and asks before overwriting a post
   changed on another device.
@@ -85,6 +87,7 @@ node --test test/           # editor text operations
 |---|---|
 | `blog.blood` | Posts and the rules for changing them |
 | `account.blood` | Writers, names and password hashing |
+| `static/icon.svg` | The logo; the PNGs beside it are the app icons and link preview |
 | `discover.blood` | Tags, and finding blogs and posts |
 | `store.blood` | `Store` service: in memory for tests, a JSON file per account for real |
 | `pages.blood` | HTML and RSS |
@@ -93,11 +96,18 @@ node --test test/           # editor text operations
 | `static/editor.js` | Autosave, recovery, keyboard handling |
 | `static/signup.js` | Shows the new blog's address as you type |
 
+## Before you open it to others
+
+- Set `CAPILLARY_CONTACT`, and read `/privacy` and `/terms` (in `pages.blood`). They are a plain
+  starting point, not legal advice.
+- Decide on `CAPILLARY_INVITE_CODE` if you don't want anyone to sign up.
+- Back up the `data` volume on a schedule.
+
 ## Not yet
 
-Changing or resetting a password, deleting an account, custom domains, image upload (images are linked by address), opening the editor with no connection (no service
-worker), custom themes, search of post
-text, export.
+Resetting a forgotten password (there is no email), custom domains, image upload (images are linked by
+address), opening the editor with no connection (no service worker), custom themes, search of post
+text, importing an export.
 
 ## Later: AI
 

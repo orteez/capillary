@@ -78,6 +78,7 @@ priv fn test_site(subdomains: bool) -> Site {
         trust_proxy: true,
         secure_cookie: true,
         assets: "static",
+        contact: "",
     }
 }
 
@@ -191,6 +192,58 @@ test "too many wrong passwords close the door for one visitor, not for all" {
 
 priv fn body_of(response: http.Response) -> str {
     std.text.from_utf8_lossy(response.body.as_bytes())
+}
+
+priv fn counter() -> std.sync.Shared<std.sync.Mutex<u8>> { std.sync.Shared.new_mutex<u8>(0) }
+
+/// Different bytes on every call, so a new password gets a new salt.
+priv layer Stepping: std.sys.Random {
+    let calls: std.sync.Shared<std.sync.Mutex<u8>> = counter()
+
+    fn bytes(n: u64) -> Vec<u8> fails { std.os.Errno } {
+        let step = std.sync.Shared.with_mutex(calls, { mut c =>
+            c += 1
+            c
+        })
+        let out: Vec<u8> = []
+        for _ in 0..n { out.push(step) }
+        out
+    }
+}
+
+test "a writer changes their password, takes their writing and leaves" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, Stepping, Store.Memory, App(test_site(false)) } {
+        let ada = joined("ada")
+        assert http.call(.Get, "/write/account/export").status == 303
+        assert http.call(.Post, "/write/new", ada).status == 303
+        let export = http.call(.Get, "/write/account/export", ada)
+        assert export.status == 200 && body_of(export).contains("\"posts\"") && !body_of(export).contains("hash")
+        assert http.call(.Get, "/write/account", ada).status == 200
+        assert http.call(.Post, "/write/account/password", ada, "current=wrong+wrong&password=brand+new+one").status == 403
+        assert http.call(.Post, "/write/account/password", ada, "current=correct+horse&password=short").status == 422
+        let changed = http.call(.Post, "/write/account/password", ada, "current=correct+horse&password=brand+new+one")
+        assert changed.status == 303
+        // The old session and password are finished.
+        assert http.call(.Get, "/write/account", ada).status == 303
+        assert http.call(.Post, "/login", FORM, "name=ada&password=correct+horse").status == 401
+        let again = http.call(.Post, "/login", FORM, "name=ada&password=brand+new+one")
+        let set = again.header("set-cookie") ?? ""
+        let end = set.find(";") catch { _ => return }
+        let pair: view str = set[0..end]
+        let fresh = "Cookie: ${pair.to_owned()}\r\n"
+        assert http.call(.Post, "/write/account/delete", fresh, "current=nope+nope").status == 403
+        assert http.call(.Get, "/@ada").status == 200
+        assert http.call(.Post, "/write/account/delete", fresh, "current=brand+new+one").status == 303
+        assert http.call(.Get, "/@ada").status == 404
+        assert http.call(.Get, "/write/account", fresh).status == 303
+    }
+}
+
+test "the pages a public site needs are there" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, App(test_site(false)) } {
+        for path in ["/privacy", "/terms", "/robots.txt", "/"] { assert http.call(.Get, path).status == 200 }
+        assert body_of(http.call(.Get, "/")).contains("og:image")
+    }
 }
 
 test "tags are tidied, and at most five are kept" {

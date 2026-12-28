@@ -81,6 +81,7 @@ fn run() needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, std.Malfo
         trust_proxy: (std.sys.Env.var("CAPILLARY_TRUST_PROXY") ?? "") == "1",
         secure_cookie: (std.sys.Env.var("CAPILLARY_INSECURE_COOKIE") ?? "") != "1",
         assets: std.sys.Env.var("CAPILLARY_ASSETS") ?? "static",
+        contact: std.sys.Env.var("CAPILLARY_CONTACT") ?? "",
     }
     let dir = "$data/blogs"
     let accounts = load_accounts(dir)?

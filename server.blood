@@ -17,6 +17,8 @@ pub struct Site {
     /// Off only for plain-http development.
     pub secure_cookie: bool
     pub assets: str
+    /// How to reach whoever runs the site, shown on the privacy and terms pages.
+    pub contact: str
 }
 
 /// The host part of `base_url`, port included.
@@ -71,20 +73,27 @@ const LOGIN: u32 = 8
 const SIGNUP_FORM: u32 = 9
 const SIGNUP: u32 = 10
 const TLS_ASK: u32 = 11
-const DISCOVER: u32 = 23
+const DISCOVER: u32 = 12
+const PRIVACY: u32 = 13
+const TERMS: u32 = 14
+const ROBOTS: u32 = 15
 // Routes from here need a session.
-const LIST: u32 = 12
-const NEW: u32 = 13
-const EDIT: u32 = 14
-const SETTINGS: u32 = 15
-const LOGOUT: u32 = 16
-const SUSPEND: u32 = 17
+const LIST: u32 = 16
+const NEW: u32 = 17
+const EDIT: u32 = 18
+const SETTINGS: u32 = 19
+const LOGOUT: u32 = 20
+const SUSPEND: u32 = 21
+const ACCOUNT: u32 = 22
+const EXPORT: u32 = 23
+const PASSWORD: u32 = 24
+const CLOSE: u32 = 25
 // And from here are the editor's JSON API.
-const SAVE: u32 = 18
-const PUBLISH: u32 = 19
-const UNPUBLISH: u32 = 20
-const DELETE: u32 = 21
-const PREVIEW: u32 = 22
+const SAVE: u32 = 26
+const PUBLISH: u32 = 27
+const UNPUBLISH: u32 = 28
+const DELETE: u32 = 29
+const PREVIEW: u32 = 30
 
 fn new_attempts() -> std.sync.Shared<std.sync.Mutex<Vec<Attempt>>> {
     std.sync.Shared.new_mutex<Vec<Attempt>>([])
@@ -131,7 +140,7 @@ fn now_secs() -> i64 needs { std.sys.Clock } {
 fn page_response(status: u16, move body: str) -> http.Response {
     http.Response.text(status, move body)
         .with_content_type("text/html; charset=utf-8")
-        .with_header("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' https: data:; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+        .with_header("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' https: data:; manifest-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
         .with_header("X-Content-Type-Options", "nosniff")
         .with_header("Referrer-Policy", "strict-origin-when-cross-origin")
 }
@@ -164,7 +173,13 @@ fn asset(site: Site, name: str) -> http.Response needs { std.sys.Fs } {
         "style.css" | "write.css" => "text/css; charset=utf-8"
         "editor.js" | "edit.js" | "signup.js" => "text/javascript; charset=utf-8"
         "icon.svg" => "image/svg+xml"
+        "site.webmanifest" => "application/manifest+json"
+        "apple-touch-icon.png" | "icon-192.png" | "icon-512.png" | "og.png" => "image/png"
         _ => return not_found()
+    }
+    if kind == "image/png" {
+        let bytes = std.sys.Fs.read("${site.assets}/$name") catch { _ => return not_found() }
+        return http.Response.bytes(200, move bytes).with_content_type(kind).with_header("Cache-Control", "no-cache")
     }
     let text = std.sys.Fs.read_text("${site.assets}/$name") catch { _ => return not_found() }
     http.Response.text(200, move text).with_content_type(kind).with_header("Cache-Control", "no-cache")
@@ -205,9 +220,9 @@ fn session_cookie(site: Site, value: str, max_age: u64) -> str {
     http.Cookie.format(COOKIE, value, options) ?? ""
 }
 
-fn sign_in(site: Site, account: Account) -> http.Response needs { std.sys.Clock } {
+fn sign_in(site: Site, account: Account, to: str) -> http.Response needs { std.sys.Clock } {
     let token = http.Cookie.sign(site.key, "${account.name} ${now_secs() + SESSION_SECS} ${fingerprint(account)}")
-    redirect("/write").with_header("Set-Cookie", session_cookie(site, token, SESSION_SECS.to_u64()))
+    redirect(to).with_header("Set-Cookie", session_cookie(site, token, SESSION_SECS.to_u64()))
 }
 
 /// Browsers name the page that sent a form or request; it must be this host.
@@ -332,7 +347,33 @@ fn signup(site: Site, req: http.Request) -> http.Response needs { Store, std.sys
     if status != 200 {
         return page_response(status, signup_page("That blog couldn't be created.", name, example, invite))
     }
-    sign_in(site, account)
+    sign_in(site, account, "/write")
+}
+
+const ROBOTS_TXT: str = "User-agent: *\nDisallow: /write\nDisallow: /api/\nDisallow: /login\nDisallow: /signup\n"
+
+/// A change of password, or closing the account. Both ask for the current password again.
+fn change_account(site: Site, account: Account, req: http.Request, closing: bool) -> http.Response needs { Store, std.sys.Clock, std.sys.Random } {
+    let form = http.Form.parse(body_text(req))
+    let current = field(form, "current")
+    if current.len() > 200 || !account.accepts(current) {
+        return page_response(403, account_page(account.name, false, "That current password isn't right.", false))
+    }
+    if closing {
+        Store.remove(account.name) catch { _ => return http.Response.status(500) }
+        return redirect("/").with_header("Set-Cookie", session_cookie(site, "", 0))
+    }
+    let password = field(form, "password")
+    if password.len() < 8 || password.len() > 200 {
+        return page_response(422, account_page(account.name, false, "Use a password of at least 8 characters.", false))
+    }
+    let next = account.clone()
+    next.salt = std.sys.Random.bytes(16) catch { _ => return http.Response.status(500) }
+    next.hash = hash_password(password, next.salt.clone())
+    if next.hash.is_empty() { return http.Response.status(500) }
+    Store.set_password(next.name, next.salt.clone(), next.hash.clone()) catch { _ => return http.Response.status(500) }
+    // The old cookie named the old password, so this device needs a new one.
+    sign_in(site, next, "/write/account?saved=1")
 }
 
 /// Every blog, the landing page and the editor.
@@ -354,6 +395,13 @@ pub layer App(move site: Site): http.App needs { Store, std.sys.Clock, std.sys.F
         b.add(.Post, "/signup", SIGNUP)?
         b.add(.Get, "/internal/tls", TLS_ASK)?
         b.add(.Get, "/discover", DISCOVER)?
+        b.add(.Get, "/privacy", PRIVACY)?
+        b.add(.Get, "/terms", TERMS)?
+        b.add(.Get, "/robots.txt", ROBOTS)?
+        b.add(.Get, "/write/account", ACCOUNT)?
+        b.add(.Get, "/write/account/export", EXPORT)?
+        b.add(.Post, "/write/account/password", PASSWORD)?
+        b.add(.Post, "/write/account/delete", CLOSE)?
         b.add(.Get, "/write", LIST)?
         b.add(.Post, "/write/new", NEW)?
         b.add(.Get, "/write/{id}", EDIT)?
@@ -379,7 +427,7 @@ pub layer App(move site: Site): http.App needs { Store, std.sys.Clock, std.sys.F
         }
 
         // The site itself.
-        if route == HOME { return page_response(200, landing_page(session(config, req).is_some(), example_address(config))) }
+        if route == HOME { return page_response(200, landing_page(session(config, req).is_some(), example_address(config), config.base_url)) }
         if route == ASSET { return asset(config, req.param(0) ?? "") }
         if route == BLOG_HOME || route == BLOG_FEED || route == BLOG_POST {
             let name = req.param(0) ?? ""
@@ -395,6 +443,9 @@ pub layer App(move site: Site): http.App needs { Store, std.sys.Clock, std.sys.F
         }
         if route == FEED || route == POST { return not_found() }
         if route == DISCOVER { return page_response(200, discover_page(config, Store.directory(), query(req, "q"), query(req, "tag"))) }
+        if route == PRIVACY { return page_response(200, privacy_page(config.contact)) }
+        if route == TERMS { return page_response(200, terms_page(config.contact)) }
+        if route == ROBOTS { return http.Response.text(200, ROBOTS_TXT.clone()) }
         // Caddy asks before getting a certificate for a subdomain.
         if route == TLS_ASK {
             let domain = query(req, "domain")
@@ -426,7 +477,7 @@ pub layer App(move site: Site): http.App needs { Store, std.sys.Clock, std.sys.F
             }
             if password.len() <= 200 && open_account(name) is .Some(account) && account.accepts(password) {
                 std.sync.Shared.with_mutex(attempts, { mut a => forgive(mut a, who) })
-                return sign_in(config, account)
+                return sign_in(config, account, "/write")
             }
             return page_response(401, login_page("That name or password isn't right.", name))
         }
@@ -476,6 +527,22 @@ pub layer App(move site: Site): http.App needs { Store, std.sys.Clock, std.sys.F
                 Store.put(other) catch { _ => return http.Response.status(500) }
             }
             return redirect("/write")
+        }
+        if route == ACCOUNT { return private_page(account_page(name, name == config.owner, "", query(req, "saved") == "1")) }
+        if route == EXPORT {
+            return http.Response.text(200, std.json.encode(account.blog))
+                .with_content_type("application/json; charset=utf-8")
+                .with_header("Content-Disposition", "attachment; filename=\"$name.json\"")
+                .with_header("Cache-Control", "no-store")
+        }
+        if route == PASSWORD || route == CLOSE {
+            if name == config.owner { return http.Response.status(403) }
+            let who = "account $name"
+            let now = now_secs()
+            if !std.sync.Shared.with_mutex(attempts, { mut a => allow(mut a, who, MAX_FAILURES, now) }) {
+                return page_response(429, account_page(name, false, "Too many tries. Wait ten minutes.", false))
+            }
+            return change_account(config, account, req, route == CLOSE)
         }
         if route == SAVE { return save(config, name, req) }
         if route == PREVIEW { return preview(req) }

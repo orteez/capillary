@@ -45,3 +45,6 @@ td, th { padding: .4rem 1.25rem .4rem 0; border-bottom: 1px solid var(--line); t
 hr { border: 0; border-top: 1px solid var(--line); margin: 2.5rem 0; }
 /* The tap flash is off, so pressed things show it themselves. */
 a:active, button:active, summary:active { opacity: .6; }
+.mark .vein { stroke: var(--bg); }
+footer.legal { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; }
+footer.legal span { margin-left: auto; }

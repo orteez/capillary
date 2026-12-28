@@ -12,6 +12,7 @@ services:
       CAPILLARY_SUBDOMAINS: ${CAPILLARY_SUBDOMAINS:-}
       CAPILLARY_OWNER: ${CAPILLARY_OWNER:-owner}
       CAPILLARY_INVITE_CODE: ${CAPILLARY_INVITE_CODE:-}
+      CAPILLARY_CONTACT: ${CAPILLARY_CONTACT:-}
       CAPILLARY_MAX_BLOGS: ${CAPILLARY_MAX_BLOGS:-100}
       # Both ways in are through a proxy that reports the visitor's address.
       CAPILLARY_TRUST_PROXY: "1"

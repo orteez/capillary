@@ -16,6 +16,9 @@ pub service Store {
     /// Writes back an account that already exists.
     fn put(account: Account) fails { std.sys.IoError }
     fn apply(name: str, change: Change, now: i64) -> u64 fails { EditError, std.sys.IoError }
+    /// Changes only the password, so a save made meanwhile isn't undone.
+    fn set_password(name: str, salt: Vec<u8>, hash: Vec<u8>) fails { std.sys.IoError }
+    fn remove(name: str) fails { std.sys.IoError }
 }
 
 fn position(accounts: Vec<Account>, name: str) -> Option<u64> {
@@ -40,6 +43,14 @@ fn directory_in(accounts: Vec<Account>) -> Vec<Listing> {
     let out: Vec<Listing> = []
     for a in accounts {
         if listing_of(a) is .Some(l) { out.push(l.clone()) }
+    }
+    out
+}
+
+fn without(accounts: Vec<Account>, name: str) -> Vec<Account> {
+    let out: Vec<Account> = []
+    for a in accounts {
+        if a.name != name { out.push(a.clone()) }
     }
     out
 }
@@ -77,6 +88,19 @@ pub layer Store.Memory: Store {
             let .Some(i) = position(a, name) else { fail EditError.Missing }
             a[i].blog.apply(change, now)?
         })
+    }
+
+    fn set_password(name: str, salt: Vec<u8>, hash: Vec<u8>) fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(all, { mut a =>
+            if position(a, name) is .Some(i) {
+                a[i].salt = salt.clone()
+                a[i].hash = hash.clone()
+            }
+        })
+    }
+
+    fn remove(name: str) fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(all, { mut a => a = without(a, name) })
     }
 }
 
@@ -138,6 +162,27 @@ pub layer Store.Files(move initial: Vec<Account>, move path: str): Store needs {
             write_account(dir, next)?
             a[i] = next
             id
+        })
+    }
+
+    fn set_password(name: str, salt: Vec<u8>, hash: Vec<u8>) fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(all, { mut a =>
+            if position(a, name) is .Some(i) {
+                let next = a[i].clone()
+                next.salt = salt.clone()
+                next.hash = hash.clone()
+                write_account(dir, next)?
+                a[i] = next
+            }
+        })
+    }
+
+    fn remove(name: str) fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(all, { mut a =>
+            if position(a, name).is_some() {
+                std.sys.Fs.remove(account_path(dir, name))?
+                a = without(a, name)
+            }
         })
     }
 }
