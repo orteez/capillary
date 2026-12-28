@@ -70,6 +70,8 @@ node --test test/*.test.mjs           # editor text operations
 ## What's here
 
 - Posts and pages in Markdown, a home page, RSS. Readers get no JavaScript.
+- Each blog has a theme, chosen in **Blog settings**: **Paper** (light or dark, the default) or **Blood**
+  (dark, red and monospaced, after [blood-lang.org](https://blood-lang.org/)).
 - Writers can change their password, download everything, or delete their blog at `/write/account`.
 - Drafts autosave. Readers see changes only after **Publish** / **Update**.
 - The editor keeps a copy on the phone until the server has it, and asks before overwriting a post
@@ -92,6 +94,7 @@ node --test test/*.test.mjs           # editor text operations
 | `store.blood` | `Store` service: in memory for tests, a JSON file per account for real |
 | `pages.blood` | HTML and RSS |
 | `server.blood` | Routes, sign-in, editor API |
+| `static/theme-blood.css` | The Blood theme. Its fonts and their licences (`FONTS.txt`) sit beside it |
 | `static/edit.js` | Editing operations, pure and tested |
 | `static/editor.js` | Autosave, recovery, keyboard handling |
 | `static/signup.js` | Shows the new blog's address as you type |

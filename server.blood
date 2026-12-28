@@ -140,7 +140,7 @@ fn now_secs() -> i64 needs { std.sys.Clock } {
 fn page_response(status: u16, move body: str) -> http.Response {
     http.Response.text(status, move body)
         .with_content_type("text/html; charset=utf-8")
-        .with_header("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' https: data:; manifest-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+        .with_header("Content-Security-Policy", "default-src 'none'; style-src 'self'; font-src 'self'; script-src 'self'; img-src 'self' https: data:; manifest-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
         .with_header("X-Content-Type-Options", "nosniff")
         .with_header("Referrer-Policy", "strict-origin-when-cross-origin")
 }
@@ -170,16 +170,17 @@ fn unmatched(req: http.Request, move answer: http.Response) -> http.Response {
 fn asset(site: Site, name: str) -> http.Response needs { std.sys.Fs } {
     // A fixed list, so a request can never name another file.
     let kind = match name {
-        "style.css" | "write.css" => "text/css; charset=utf-8"
+        "style.css" | "write.css" | "theme-blood.css" => "text/css; charset=utf-8"
+        "anton.woff2" | "plex-mono-400.woff2" | "plex-mono-700.woff2" => "font/woff2"
         "editor.js" | "edit.js" | "signup.js" => "text/javascript; charset=utf-8"
         "icon.svg" => "image/svg+xml"
         "site.webmanifest" => "application/manifest+json"
         "apple-touch-icon.png" | "icon-192.png" | "icon-512.png" | "og.png" => "image/png"
         _ => return not_found()
     }
-    if kind == "image/png" {
+    if kind == "image/png" || kind == "font/woff2" {
         let bytes = std.sys.Fs.read("${site.assets}/$name") catch { _ => return not_found() }
-        return http.Response.bytes(200, move bytes).with_content_type(kind).with_header("Cache-Control", "no-cache")
+        return http.Response.bytes(200, move bytes).with_content_type(kind).with_header("Cache-Control", if kind == "font/woff2" { "public, max-age=604800" } else { "no-cache" })
     }
     let text = std.sys.Fs.read_text("${site.assets}/$name") catch { _ => return not_found() }
     http.Response.text(200, move text).with_content_type(kind).with_header("Cache-Control", "no-cache")
@@ -514,7 +515,7 @@ pub layer App(move site: Site): http.App needs { Store, std.sys.Clock, std.sys.F
             let form = http.Form.parse(body_text(req))
             // Browsers send form line breaks as CRLF.
             let intro = field(form, "intro").replace("\r\n", "\n")
-            Store.apply(name, .Settings { title: field(form, "title"), intro, listed: field(form, "listed") == "1" }, now_secs()) catch { _ => return http.Response.status(413) }
+            Store.apply(name, .Settings { title: field(form, "title"), intro, listed: field(form, "listed") == "1", theme: field(form, "theme") }, now_secs()) catch { _ => return http.Response.status(413) }
             return redirect("/write")
         }
         if route == LOGOUT { return redirect("/").with_header("Set-Cookie", session_cookie(config, "", 0)) }

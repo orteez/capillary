@@ -1,0 +1,57 @@
+/* The Blood theme, on top of style.css: near-black paper, one blood red, monospaced text
+   and a heavy condensed name. */
+@font-face { font-family: "Anton"; src: url("anton.woff2") format("woff2"); font-display: swap; }
+@font-face { font-family: "Plex Mono"; src: url("plex-mono-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Plex Mono"; src: url("plex-mono-700.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+
+:root {
+  color-scheme: dark;
+  --fg: #d8d8d8;
+  --bright: #f2f2f2;
+  --bg: #0a0a0a;
+  --soft: #909090;
+  --line: #262626;
+  --wash: #151312;
+  --link: #f4475f;
+  --red: #dc1f3a;
+  --stamp: #ee2b47;
+  --mono: "Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+body { max-width: 42rem; font: .9375rem/1.7 var(--mono); }
+/* Film grain, behind everything. */
+body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; opacity: .07; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E"); }
+::selection { background: var(--red); color: #fff; }
+code, pre { font-family: var(--mono); }
+
+h1, h2, h3 { color: var(--bright); text-transform: uppercase; letter-spacing: .04em; font-weight: 700; }
+h1 { font-size: 1.45rem; }
+h2 { font-size: 1.15rem; }
+h3 { font-size: 1rem; }
+
+header.blog { margin: 1.5rem 0 3rem; }
+/* The blog's name, set large beside a drop. */
+.site { display: block; margin-bottom: 1.25rem; font: 400 clamp(2.25rem, 11vw, 3.5rem)/1.1 "Anton", Impact, "Arial Narrow Bold", sans-serif; text-transform: uppercase; color: var(--red); }
+.site::before { content: ""; display: inline-block; width: .6em; height: .82em; margin-right: .18em; vertical-align: -.04em; background: currentColor; -webkit-mask: var(--drop) center / contain no-repeat; mask: var(--drop) center / contain no-repeat; --drop: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='14 8 36 49'%3E%3Cpath d='M32 8C32 8 50 28.5 50 39a18 18 0 0 1-36 0C14 28.5 32 8 32 8Z'/%3E%3C/svg%3E"); }
+/* Menu entries look like tabs. */
+header.blog nav { gap: .25rem 1.25rem; }
+header.blog nav a { color: var(--soft); text-decoration: none; text-transform: uppercase; letter-spacing: .08em; font-size: .85rem; border-bottom: 2px solid var(--line); }
+header.blog nav a:hover, header.blog nav a:focus-visible { color: var(--bright); border-color: var(--red); }
+
+/* Bold words are stamped in red. */
+main strong { padding: .05em .4em; background: var(--stamp); color: var(--bg); border-radius: 2px; font-weight: 700; text-transform: uppercase; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+main strong a { color: inherit; }
+main strong code { padding: 0; background: none; color: inherit; text-transform: none; }
+
+.posts li { padding: .7rem 0; border-bottom: 1px solid var(--line); margin: 0; }
+.posts a { color: var(--bright); text-decoration: none; }
+.posts a:hover { color: var(--link); }
+.posts time { line-height: 1.89; }
+
+li::marker { color: var(--red); }
+img { border-radius: 2px; }
+pre, :not(pre) > code { border-radius: 0; }
+pre { color: var(--bright); }
+blockquote { position: relative; border: 0; padding-left: 1.75rem; color: var(--soft); }
+blockquote::before { content: "▸"; position: absolute; left: 0; top: 0; color: var(--red); }
+th { color: var(--soft); font-weight: 400; text-transform: uppercase; font-size: .85rem; }
+footer { font-size: .8rem; text-transform: uppercase; letter-spacing: .08em; }

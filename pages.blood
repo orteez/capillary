@@ -21,8 +21,11 @@ pub fn time_tag(secs: i64) -> str {
     "<time datetime=\"$day\">$number ${MONTHS[(month + 11) % 12]} ${day[0..4]}</time>"
 }
 
-fn head(title: str, app: bool) -> str {
-    "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content\"><meta name=\"color-scheme\" content=\"light dark\"><title>${esc(title)}</title><link rel=\"icon\" href=\"/static/icon.svg\"><link rel=\"apple-touch-icon\" href=\"/static/apple-touch-icon.png\"><link rel=\"manifest\" href=\"/static/site.webmanifest\"><meta name=\"theme-color\" content=\"#ffffff\" media=\"(prefers-color-scheme: light)\"><meta name=\"theme-color\" content=\"#10141f\" media=\"(prefers-color-scheme: dark)\"><link rel=\"stylesheet\" href=\"/static/style.css\">${if app { "<link rel=\"stylesheet\" href=\"/static/write.css\">" } else { "" }}"
+fn head(title: str, app: bool) -> str { themed_head(title, app, "") }
+
+fn themed_head(title: str, app: bool, theme: str) -> str {
+    let dark = theme == "blood"
+    "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content\"><meta name=\"color-scheme\" content=\"${if dark { "dark" } else { "light dark" }}\"><title>${esc(title)}</title><link rel=\"icon\" href=\"/static/icon.svg\"><link rel=\"apple-touch-icon\" href=\"/static/apple-touch-icon.png\"><link rel=\"manifest\" href=\"/static/site.webmanifest\"><meta name=\"theme-color\" content=\"${if dark { "#0a0a0a" } else { "#ffffff" }}\" media=\"(prefers-color-scheme: light)\"><meta name=\"theme-color\" content=\"${if dark { "#0a0a0a" } else { "#10141f" }}\" media=\"(prefers-color-scheme: dark)\"><link rel=\"stylesheet\" href=\"/static/style.css\">${if app { "<link rel=\"stylesheet\" href=\"/static/write.css\">" } else { "" }}${if theme.is_empty() { "" } else { "<link rel=\"stylesheet\" href=\"/static/theme-$theme.css\">" }}"
 }
 
 /// A blog's home: "/" on its own subdomain, "/@name" (no closing slash) otherwise.
@@ -43,7 +46,7 @@ fn nav(blog: Blog, base: str) -> str {
 }
 
 fn public_page(blog: Blog, base: str, title: str, meta: str, main: str) -> str {
-    "${head(title, false)}$meta<link rel=\"alternate\" type=\"application/rss+xml\" href=\"$base/feed.xml\"></head><body>${nav(blog, base)}<main>$main</main><footer><a href=\"$base/feed.xml\">RSS</a></footer></body></html>"
+    "${themed_head(title, false, blog.theme)}$meta<link rel=\"alternate\" type=\"application/rss+xml\" href=\"$base/feed.xml\"></head><body>${nav(blog, base)}<main>$main</main><footer><a href=\"$base/feed.xml\">RSS</a></footer></body></html>"
 }
 
 /// Published posts (not pages), newest first.
@@ -163,10 +166,11 @@ const WRITING: [(str, str); 4] = [
     ("Lists that carry on", "Enter starts the next item. Enter again finishes the list."),
     ("Safe when the signal drops", "Your words stay on the phone until they can be saved."),
 ]
-const PUBLISHING: [(str, str); 5] = [
+const PUBLISHING: [(str, str); 6] = [
     ("An address of your own", "Pick a name and your blog is there."),
     ("Edit in private", "Readers see changes only when you press Update."),
     ("Posts and pages", "Posts are listed by date. Pages sit in your blog's menu."),
+    ("Themes", "Paper, or Blood: dark, red and monospaced."),
     ("Two devices, one post", "If it changed somewhere else, you choose which copy to keep."),
     ("Take it with you", "Download everything you wrote, or delete your blog."),
 ]
@@ -174,7 +178,7 @@ const READING: [(str, str); 4] = [
     ("Discover", "Readers search blogs, posts and tags. Being listed is up to you."),
     ("Tags", "Up to five on each post, and a page for each tag."),
     ("RSS on every blog", "Readers can follow along in the app they already use."),
-    ("Only your words", "No scripts and no trackers, in light or dark."),
+    ("Only your words", "Blogs carry no scripts and no trackers."),
 ]
 
 fn feature_group(title: str, items: [(str, str)]) -> str {
@@ -241,7 +245,12 @@ pub fn list_page(account: Account, address: str, others: Vec<Account>) -> str {
     if !drafts.is_empty() { out.push("<h2>Drafts</h2><ul class=\"drafts\">$drafts</ul>") }
     if !live.is_empty() { out.push("<h2>Published</h2><ul class=\"drafts\">$live</ul>") }
     let listed = if blog.listed { " checked" } else { "" }
-    out.push("<details><summary>Blog settings</summary><form method=\"post\" action=\"/write/settings\"><label>Title<input name=\"title\" value=\"${esc(blog.title)}\" required></label><label>Home page text, in Markdown<textarea name=\"intro\" rows=\"6\">\n${esc(blog.intro)}</textarea></label><label class=\"check\"><input type=\"checkbox\" name=\"listed\" value=\"1\"$listed><span>List on Discover<small>Readers can find your published posts by search and tag.</small></span></label><button class=\"primary\">Save settings</button></form></details>")
+    let themes: str = ""
+    for t in THEMES {
+        let chosen = if blog.theme == t.0 { " selected" } else { "" }
+        themes.push("<option value=\"${t.0}\"$chosen>${t.1}</option>")
+    }
+    out.push("<details><summary>Blog settings</summary><form method=\"post\" action=\"/write/settings\"><label>Title<input name=\"title\" value=\"${esc(blog.title)}\" required></label><label>Home page text, in Markdown<textarea name=\"intro\" rows=\"6\">\n${esc(blog.intro)}</textarea></label><label>Theme<select name=\"theme\">$themes</select></label><label class=\"check\"><input type=\"checkbox\" name=\"listed\" value=\"1\"$listed><span>List on Discover<small>Readers can find your published posts by search and tag.</small></span></label><button class=\"primary\">Save settings</button></form></details>")
     if !others.is_empty() {
         out.push("<details><summary>All blogs</summary><ul class=\"drafts\">")
         for other in others {

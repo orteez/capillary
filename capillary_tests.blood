@@ -293,3 +293,19 @@ test "Discover finds listed blogs by search and tag, and nobody else's" {
         assert http.call(.Get, "/@ada/walk").status == 200
     }
 }
+
+test "a writer picks a theme, and only their readers get it" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, App(test_site(false)) } {
+        let ada = joined("ada")
+        let bob = joined("bob")
+        assert !body_of(http.call(.Get, "/@ada")).contains("/static/theme-")
+        assert http.call(.Post, "/write/settings", ada, "title=Ada&intro=x&theme=blood").status == 303
+        assert body_of(http.call(.Get, "/@ada")).contains("/static/theme-blood.css")
+        assert body_of(http.call(.Get, "/@ada/nothing")).contains("/static/theme-blood.css")
+        assert !body_of(http.call(.Get, "/@bob")).contains("/static/theme-")
+        assert body_of(http.call(.Get, "/write", ada)).contains("value=\"blood\" selected")
+        // A name that isn't a theme never reaches the page.
+        assert http.call(.Post, "/write/settings", ada, "title=Ada&intro=x&theme=%22%3E%3Cb").status == 303
+        assert !body_of(http.call(.Get, "/@ada")).contains("/static/theme-")
+    }
+}

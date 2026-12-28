@@ -34,6 +34,8 @@ pub struct Blog {
     pub intro: str
     /// Shown on Discover, if the writer asked for it.
     pub listed: bool = false
+    /// How readers see it: a name from `THEMES`, or "" for the first one.
+    pub theme: str = ""
     pub next_id: u64
     pub posts: Vec<Post>
 }
@@ -44,7 +46,7 @@ pub enum Change {
     Publish { id: u64 }
     Unpublish { id: u64 }
     Delete { id: u64 }
-    Settings { title: str, intro: str, listed: bool }
+    Settings { title: str, intro: str, listed: bool, theme: str }
 }
 
 @derive(Copy)
@@ -58,6 +60,17 @@ pub enum EditError {
     TooBig
 }
 
+/// The looks a writer can choose for their blog, as (name, label). Each one after the first
+/// is a stylesheet, `static/theme-<name>.css`, loaded over `style.css`.
+pub const THEMES: [(str, str); 2] = [("", "Paper"), ("blood", "Blood")]
+
+pub fn is_theme(name: str) -> bool {
+    for t in THEMES {
+        if t.0 == name { return true }
+    }
+    false
+}
+
 pub const DEFAULT_INTRO: str = "Hello. This is my blog."
 pub const MAX_POSTS: u64 = 500
 pub const MAX_BODY: u64 = 200_000
@@ -65,7 +78,7 @@ pub const MAX_TITLE: u64 = 300
 pub const MAX_INTRO: u64 = 20_000
 
 pub fn Blog.empty(title: str) -> Blog {
-    Blog { title: title.clone(), intro: DEFAULT_INTRO, next_id: 1, posts: [] }
+    Blog { title: title.clone(), intro: DEFAULT_INTRO, theme: "", next_id: 1, posts: [] }
 }
 
 pub fn Blog.index_of(blog: Blog, id: u64) -> u64 fails { EditError } {
@@ -194,11 +207,12 @@ pub fn Blog.apply(mut blog: Blog, change: Change, now: i64) -> u64 fails { EditE
             blog.posts = kept
             id
         }
-        .Settings { title, intro, listed } => {
+        .Settings { title, intro, listed, theme } => {
             if title.len() > MAX_TITLE || intro.len() > MAX_INTRO { fail .TooBig }
             blog.title = title.clone()
             blog.intro = intro.clone()
             blog.listed = listed
+            blog.theme = if is_theme(theme) { theme.clone() } else { "" }
             0
         }
     }

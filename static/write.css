@@ -1,8 +1,8 @@
 /* The site's own pages and the editor, on top of style.css. */
 
 /* 16px or more on every field, or iOS zooms in on focus. */
-input, textarea, button { font: inherit; color: inherit; }
-input:not([type=checkbox]), textarea { box-sizing: border-box; width: 100%; margin-top: .3rem; padding: .6rem .75rem; background: var(--bg); border: 1px solid light-dark(#8a93a8, #5b657d); border-radius: 6px; }
+input, textarea, button, select { font: inherit; color: inherit; }
+input:not([type=checkbox]), textarea, select { box-sizing: border-box; width: 100%; margin-top: .3rem; padding: .6rem .75rem; background: var(--bg); border: 1px solid light-dark(#8a93a8, #5b657d); border-radius: 6px; }
 ::placeholder { color: var(--soft); opacity: 1; }
 button, .button { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 1.1rem; font-weight: 550; color: var(--fg); background: var(--wash); border: 0; border-radius: 6px; text-decoration: none; cursor: pointer; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
 .primary { background: var(--link); color: light-dark(#fff, #2a0512); font-weight: 650; }
