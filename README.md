@@ -64,7 +64,7 @@ The build runs the Blood tests and fails if they do.
 
 ```sh
 blood test && blood check   # server
-node --test test/           # editor text operations
+node --test test/*.test.mjs           # editor text operations
 ```
 
 ## What's here
