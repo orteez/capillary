@@ -117,3 +117,16 @@ test('a photo gets its own paragraph, and the menu item leaves only the picker t
   assert.equal(md.inDescription('[a link](/x)', 3), false)
   assert.equal(run(pick('Photo'), '/photo|'), '|')
 })
+
+test('"[[" picks a post to link to', () => {
+  const posts = [{ title: 'Morning [walk]', url: '/@ada/morning-walk', page: false }, { title: 'About', url: '/@ada/about', page: true }]
+  const text = 'See [[morn'
+  const found = md.postQuery(text, text.length)
+  assert.deepEqual(found, { from: 4, to: 10, query: 'morn' })
+  const [item, ...rest] = md.postItems(posts, found.query)
+  assert.equal(rest.length, 0)
+  assert.equal(item.make(text, found.from, found.to).insert, '[Morning \\[walk\\]](/@ada/morning-walk)')
+  assert.equal(md.postItems(posts, '').length, 2)
+  assert.equal(md.postQuery('[one](x) [two', 13), null)
+  assert.equal(md.postQuery('```\n[[a', 7), null)
+})

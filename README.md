@@ -126,6 +126,8 @@ node bench/run.mjs                    # speed and size, see PERFORMANCE.md
 - **Discover** at `/discover`: the latest posts, blogs and popular tags, with search over titles, tags,
   blog names and introductions (not post text). `#walking` searches for a tag. Only blogs with **List on
   Discover** on appear; it is ticked on the sign-up form and off for blogs made before it existed.
+- Type `[[` to link to another of your published posts or pages. A post lists the ones that link to it,
+  under **Linked from**.
 - Type `/` to insert headings, lists, checklists, tables, code, images, links or the date.
 - Toolbar above the keyboard, list and quote continuation, paste a link over words, move lines,
   preview.

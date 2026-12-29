@@ -63,10 +63,13 @@ if (pass === 'first') {
   // Signed out, an image is served only once a published post shows it.
   await expect(404, image)
   await expect(303, '/write/new', { cookie: ada, method: 'POST' })
-  await expect(200, '/api/posts/3', { cookie: ada, as, json: { rev: 1, title: 'Picture', body: `![a \u0000 photo](${image})`, slug: 'picture', page: false, tags: [] } })
+  await expect(200, '/api/posts/3', { cookie: ada, as, json: { rev: 1, title: 'Picture', body: `![a \u0000 photo](${image}) [me](/@ada/about)`, slug: 'picture', page: false, tags: [] } })
   await expect(404, image)
   await expect(200, '/api/posts/3/publish', { cookie: ada, as, json: {} })
   await expect(200, image)
+  // The link was written to the page's first address.
+  assert.match((await expect(200, '/@ada/about-me')).text, /Linked from.*href="\/@ada\/picture"/)
+  assert.doesNotMatch((await expect(200, '/@ada/walk')).text, /Linked from/)
 
   await expect(303, '/write/account/password', { cookie: ada, form: { current: 'first-password', password: 'second-password' } })
   await signIn('ada', 'first-password', 401)
@@ -91,6 +94,7 @@ if (pass === 'first') {
   assert.match(walk, /about-me/)
   assert.doesNotMatch(walk, /pagetext/)
   assert.match((await expect(200, '/@ada/about-me')).text, /pagetext/)
+  assert.match((await expect(200, '/@ada/about-me')).text, /Linked from.*href="\/@ada\/picture"/)
   assert.equal((await expect(302, '/@ada/about')).location, '/@ada/about-me')
   const feed = (await expect(200, '/@ada/feed.xml')).text
   assert.match(feed, /quoted/)

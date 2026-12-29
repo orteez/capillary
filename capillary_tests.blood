@@ -707,3 +707,50 @@ test "a feed gives uploaded images their whole address" {
     blog.apply(.Publish { id }, 3)?
     assert feed(blog, "https://ada.blog.example", "https://blog.example").contains("https://blog.example/media/ada/x.jpg")
 }
+
+test "a post lists the published posts that link to it" {
+    let blog = Blog.empty("t")
+    let target = written(mut blog, "Target", "here")?
+    blog.apply(.Publish { id: target }, 3)?
+    let linker = written(mut blog, "Linker", "see [it](/@ada/target#part)")?
+    let full = written(mut blog, "Written out", "see https://blog.example/@ada/target")?
+    let mention = written(mut blog, "Mention", "`[x](/@ada/target)` and /@ada/target and [other](/@ada/targets)")?
+    let .Some(seen) = blog.posts[0].live else { fail EditError.Missing }
+    let live = seen.clone()
+    // Drafts don't count.
+    assert !post_page(blog, "/@ada", "", "https://blog.example/@ada", live).contains("Linked from")
+    blog.apply(.Publish { id: linker }, 4)?
+    blog.apply(.Publish { id: full }, 5)?
+    blog.apply(.Publish { id: mention }, 6)?
+    let shown = post_page(blog, "/@ada", "", "https://blog.example/@ada", live)
+    assert shown.contains("Linked from")
+    assert shown.contains("href=\"/@ada/linker\"") && shown.contains("href=\"/@ada/written-out\"")
+    assert !shown.contains("href=\"/@ada/mention\"")
+    // A link to an address the post has left still counts.
+    blog.apply(.Save { id: target, rev: blog.posts[0].rev, title: "Target", body: "here", slug: "moved", page: false, tags: [], series: "" }, 7)?
+    blog.apply(.Publish { id: target }, 8)?
+    let .Some(moved) = blog.posts[0].live else { fail EditError.Missing }
+    assert post_page(blog, "/@ada", "", "https://blog.example/@ada", moved).contains("href=\"/@ada/linker\"")
+}
+
+test "feed readers get whole addresses for links between posts" {
+    let blog = Blog.empty("t")
+    let id = written(mut blog, "One", "[two](/@ada/two) [far](//example.com/x)")?
+    blog.apply(.Publish { id }, 3)?
+    let pathed = feed(blog, "https://blog.example/@ada", "https://blog.example")
+    assert pathed.contains("https://blog.example/@ada/two") && pathed.contains("https://example.com/x")
+    let own = Blog.empty("t")
+    let other = written(mut own, "One", "[two](/two)")?
+    own.apply(.Publish { id: other }, 3)?
+    assert feed(own, "https://ada.blog.example", "https://blog.example").contains("https://ada.blog.example/two")
+}
+
+test "the editor is given the other published posts to link to" {
+    let blog = Blog.empty("t")
+    let a = written(mut blog, "First", "a")?
+    let b = written(mut blog, "Second", "b")?
+    blog.apply(.Publish { id: a }, 3)?
+    assert targets(blog, "/@ada", a).is_empty()
+    let found = targets(blog, "/@ada", b)
+    assert found.len() == 1 && found[0].url == "/@ada/first"
+}

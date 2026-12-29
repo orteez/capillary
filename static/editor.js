@@ -3,6 +3,7 @@ import { mark, matches } from './sync.js'
 
 const $ = id => document.getElementById(id)
 const title = $('title'), body = $('body'), slug = $('slug'), page = $('page'), tags = $('tags'), series = $('series')
+const posts = JSON.parse(document.body.dataset.links ?? '[]')   // what "[[" can link to
 const status = $('status'), banner = $('banner'), preview = $('preview')
 
 let server = JSON.parse(document.body.dataset.draft)
@@ -501,7 +502,7 @@ $('delete').onclick = e => {
   })
 }
 
-// --- The "/" menu ---
+// --- The "/" and "[[" menu ---
 
 // Docked above the toolbar rather than at the caret: it can't run off a small screen.
 const menu = $('slash')
@@ -533,10 +534,11 @@ function drawMenu() {
 }
 
 function updateMenu() {
-  const found = document.activeElement === body && body.selectionStart === body.selectionEnd &&
-    md.slashQuery(body.value, body.selectionStart)
+  const typing = document.activeElement === body && body.selectionStart === body.selectionEnd
+  const link = typing && md.postQuery(body.value, body.selectionStart)
+  const found = link || (typing && md.slashQuery(body.value, body.selectionStart))
   if (!found) { dismissed = null; return closeMenu() }
-  const items = md.slashItems(found.query)
+  const items = link ? md.postItems(posts, found.query) : md.slashItems(found.query).filter(item => !item.posts || posts.length)
   if (!items.length || found.from === dismissed) return closeMenu()
   slash = { ...found, items, at: slash?.from === found.from ? Math.min(slash.at, items.length - 1) : 0 }
   drawMenu()
@@ -547,6 +549,7 @@ function choose(i) {
   closeMenu()
   apply(items[i].make(body.value, from, to))
   if (items[i].upload) picker.click()
+  if (items[i].posts) updateMenu()
 }
 
 menu.addEventListener('pointerdown', e => e.preventDefault())
