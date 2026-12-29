@@ -122,3 +122,10 @@ with each other and were both about three times too slow. That is why there is a
 - R2 isn't measured. Images are kept in the data folder.
 - The 95th percentile comes from 40 samples at most, except for many readers at once. Discover gets as few
   as 6, waiting behind it and phone visits get 3, and the database stall gets 1.
+
+## 0.1.14: posts in their own rows
+
+Same machine and method; the runs are in `bench/results`. A save writes one post instead of the
+whole blog: in a blog of 500 it takes 31 ms (was 80) and writes about 1 KB to the database log
+(was 450 KB). Reading one blog is unchanged or a little faster. Discover got slower, 74 ms against
+51 with 100 blogs of 50 posts, because it now gathers each blog's posts from rows.

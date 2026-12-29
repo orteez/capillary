@@ -1,6 +1,6 @@
 namespace capillary
 
-const SCHEMA: str = "CREATE TABLE IF NOT EXISTS accounts (name text PRIMARY KEY, doc text NOT NULL); CREATE TABLE IF NOT EXISTS images (owner text NOT NULL REFERENCES accounts(name) ON DELETE CASCADE, file text NOT NULL, PRIMARY KEY (owner, file)); CREATE TABLE IF NOT EXISTS secrets (name text PRIMARY KEY, value text NOT NULL)"
+const SCHEMA: str = "CREATE TABLE IF NOT EXISTS accounts (name text PRIMARY KEY, doc text NOT NULL); CREATE TABLE IF NOT EXISTS images (owner text NOT NULL REFERENCES accounts(name) ON DELETE CASCADE, file text NOT NULL, PRIMARY KEY (owner, file)); CREATE TABLE IF NOT EXISTS secrets (name text PRIMARY KEY, value text NOT NULL); CREATE TABLE IF NOT EXISTS posts (owner text NOT NULL REFERENCES accounts(name) ON DELETE CASCADE, id bigint NOT NULL, doc text NOT NULL, PRIMARY KEY (owner, id))"
 
 /// Runs one statement on a connection kept from last time, or a new one, and returns the
 /// first column of each row. A connection that breaks is dropped, so the next call dials again.
@@ -58,9 +58,90 @@ fn decode_all(docs: Vec<str>) -> Vec<Account> fails { Down } {
     out
 }
 
-/// Accounts as JSON, one row each, in Postgres.
+fn decode_post(doc: str) -> Post fails { Down } {
+    std.json.decode<Post>(doc) catch { _ => fail Down { why: "a post in the database isn't valid JSON" } }
+}
+
+fn decode_posts(list: str) -> Vec<Post> fails { Down } {
+    std.json.decode<Vec<Post>>(list) catch { _ => fail Down { why: "a post in the database isn't valid JSON" } }
+}
+
+/// The account's own row: everything but the posts.
+fn account_row(account: Account) -> str {
+    let bare = account.clone()
+    bare.blog.posts = []
+    std.json.encode(bare)
+}
+
+/// An account as read from its two tables, with each row as it was, to compare on writing.
+struct Stored {
+    account: Account
+    row: str
+    posts: Vec<str>
+}
+
+/// Moves posts still inside the account row into their own. The row is emptied only after
+/// every post is written, and only if it hasn't changed, so stopping partway loses nothing
+/// and the next read finishes the job.
+fn split(config: pg.Config, mut c: Vec<pg.Conn>, account: Account, row: str) needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { Down } {
+    for post in account.blog.posts {
+        let _ = rows(config, mut c, "INSERT INTO posts (owner, id, doc) VALUES ($1, $2::bigint, $3) ON CONFLICT (owner, id) DO UPDATE SET doc = excluded.doc", [pg.Param.text(account.name), pg.Param.text("${post.id}"), pg.Param.text(std.json.encode(post))])?
+    }
+    let _ = rows(config, mut c, "UPDATE accounts SET doc = $2 WHERE name = $1 AND doc = $3", [pg.Param.text(account.name), pg.Param.text(account_row(account)), pg.Param.text(row)])?
+}
+
+fn load(config: pg.Config, mut c: Vec<pg.Conn>, name: str) -> Option<Stored> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { Down } {
+    let found = rows(config, mut c, "SELECT doc FROM accounts WHERE name = $1", [pg.Param.text(name)])?
+    let .Some(row) = one(found) else { return .None }
+    let account = decode_account(row)?
+    if !account.blog.posts.is_empty() {
+        split(config, mut c, account, row)?
+        row = account_row(account)
+        account.blog.posts = []
+    }
+    let posts = rows(config, mut c, "SELECT doc FROM posts WHERE owner = $1 ORDER BY id", [pg.Param.text(name)])?
+    for doc in posts { account.blog.posts.push(decode_post(doc)?) }
+    .Some(Stored { account: move account, row: row.clone(), posts })
+}
+
+/// Writes what one change altered: a single post, the account row, or a new post with the
+/// row that numbered it. False if another writer got there first.
+fn store_change(config: pg.Config, mut c: Vec<pg.Conn>, before: Stored, after: Account) -> bool needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { Down } {
+    let name = after.name.clone()
+    let row = account_row(after)
+    let moved = row != account_row(before.account)
+    for post in after.blog.posts {
+        let found: Option<u64> = .None
+        for i in 0..before.account.blog.posts.len() {
+            if before.account.blog.posts[i].id == post.id { found = .Some(i) }
+        }
+        let doc = std.json.encode(post)
+        if found is .Some(i) {
+            if doc == std.json.encode(before.account.blog.posts[i]) { continue }
+            let done = rows(config, mut c, "UPDATE posts SET doc = $3 WHERE owner = $1 AND id = $2::bigint AND doc = $4 RETURNING owner", [pg.Param.text(name), pg.Param.text("${post.id}"), pg.Param.text(doc), pg.Param.text(before.posts[i])])?
+            return !done.is_empty()
+        }
+        let done = rows(config, mut c, "WITH numbered AS (UPDATE accounts SET doc = $2 WHERE name = $1 AND doc = $3 RETURNING name) INSERT INTO posts (owner, id, doc) SELECT name, $4::bigint, $5 FROM numbered RETURNING owner", [pg.Param.text(name), pg.Param.text(row), pg.Param.text(before.row), pg.Param.text("${post.id}"), pg.Param.text(doc)])?
+        return !done.is_empty()
+    }
+    if after.blog.posts.len() < before.account.blog.posts.len() {
+        for i in 0..before.account.blog.posts.len() {
+            let id = before.account.blog.posts[i].id
+            if after.blog.posts.any({ p => p.id == id }) { continue }
+            let done = rows(config, mut c, "DELETE FROM posts WHERE owner = $1 AND id = $2::bigint AND doc = $3 RETURNING owner", [pg.Param.text(name), pg.Param.text("$id"), pg.Param.text(before.posts[i])])?
+            return !done.is_empty()
+        }
+    }
+    if moved {
+        let done = rows(config, mut c, "UPDATE accounts SET doc = $2 WHERE name = $1 AND doc = $3 RETURNING name", [pg.Param.text(name), pg.Param.text(row), pg.Param.text(before.row)])?
+        return !done.is_empty()
+    }
+    true
+}
+
+/// Accounts as JSON in Postgres: one row for each account, and one for each of its posts.
 ///
-/// A change is written only if the row still holds what was read, and tried again otherwise,
+/// A change is written only if its row still holds what was read, and tried again otherwise,
 /// so two copies of the app can't lose each other's saves.
 pub layer Store.Postgres(move config: pg.Config): Store needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
     let server: pg.Config = move config
@@ -71,6 +152,11 @@ pub layer Store.Postgres(move config: pg.Config): Store needs { std.sys.Net, std
         for statement in SCHEMA.split(";") {
             let _ = ask(server, idle, statement, [])?
         }
+        // Accounts from before posts had their own table.
+        let names = ask(server, idle, "SELECT name FROM accounts", [])?
+        std.sync.Shared.with_mutex(idle, { mut c =>
+            for name in names { let _ = load(server, mut c, name)? }
+        })
     }
 
     fn recall(name: str) -> Option<str> fails { Down } {
@@ -86,9 +172,10 @@ pub layer Store.Postgres(move config: pg.Config): Store needs { std.sys.Net, std
     }
 
     fn find(name: str) -> Option<Account> fails { Down } {
-        let found = std.sync.Shared.with_mutex(idle, { mut c => rows(server, mut c, "SELECT doc FROM accounts WHERE name = $1", [pg.Param.text(name)])? })
-        let .Some(doc) = one(found) else { return .None }
-        .Some(decode_account(doc)?)
+        std.sync.Shared.with_mutex(idle, { mut c =>
+            let .Some(stored) = load(server, mut c, name)? else { return .None }
+            .Some(stored.account.clone())
+        })
     }
 
     fn names() -> Vec<str> fails { Down } {
@@ -96,32 +183,51 @@ pub layer Store.Postgres(move config: pg.Config): Store needs { std.sys.Net, std
     }
 
     fn directory() -> Vec<Listing> fails { Down } {
-        let docs = std.sync.Shared.with_mutex(idle, { mut c => rows(server, mut c, "SELECT doc FROM accounts ORDER BY name", [])? })
-        directory_of(decode_all(docs)?)
+        let docs = ask(server, idle, "SELECT doc FROM accounts ORDER BY name", [])?
+        let accounts = decode_all(docs)?
+        // One row for each blog that has posts, behind its name, which is much quicker
+        // than a row for each post. Both lists are in the order of the same column, so one
+        // walk matches them up.
+        let lists = ask(server, idle, "SELECT owner || ' [' || string_agg(doc, ',' ORDER BY id) || ']' FROM posts GROUP BY owner ORDER BY owner", [])?
+        let i: u64 = 0
+        for line in lists {
+            let at = line.find(" ") catch { _ => continue }
+            let owner: str = line[0..at].clone()
+            while i < accounts.len() && accounts[i].name != owner { i += 1 }
+            if i < accounts.len() { accounts[i].blog.posts = decode_posts(line[at + 1..].clone())? }
+        }
+        directory_of(accounts)
     }
 
     fn create(account: Account, limit: u64) fails { StoreError, Down } {
+        // Written whole, then split: an import that stops between the two loses nothing.
         let made = std.sync.Shared.with_mutex(idle, { mut c => rows(server, mut c, "INSERT INTO accounts (name, doc) SELECT $1, $2 WHERE (SELECT count(*) FROM accounts) < $3::bigint ON CONFLICT DO NOTHING RETURNING name", [pg.Param.text(account.name), pg.Param.text(std.json.encode(account)), pg.Param.text(bigint(limit))])? })
-        if !made.is_empty() { return }
+        if !made.is_empty() {
+            std.sync.Shared.with_mutex(idle, { mut c => let _ = load(server, mut c, account.name)? })
+            return
+        }
         let there = std.sync.Shared.with_mutex(idle, { mut c => rows(server, mut c, "SELECT name FROM accounts WHERE name = $1", [pg.Param.text(account.name)])? })
         if there.is_empty() { fail StoreError.Full }
         fail StoreError.Taken
     }
 
     fn put(account: Account) fails { Down } {
-        let _ = std.sync.Shared.with_mutex(idle, { mut c => rows(server, mut c, "UPDATE accounts SET doc = $2 WHERE name = $1", [pg.Param.text(account.name), pg.Param.text(std.json.encode(account))])? })
+        std.sync.Shared.with_mutex(idle, { mut c =>
+            // Splits the row first, if it still holds posts, so this can't discard them.
+            if load(server, mut c, account.name)?.is_some() {
+                let _ = rows(server, mut c, "UPDATE accounts SET doc = $2 WHERE name = $1", [pg.Param.text(account.name), pg.Param.text(account_row(account))])?
+            }
+        })
     }
 
     fn apply(name: str, change: Change, now: i64) -> u64 fails { EditError, Down } {
         std.sync.Shared.with_mutex(idle, { mut c =>
             loop (tries: u64 = 0) {
                 if tries == 3 { fail Down { why: "the account kept changing while it was being saved" } }
-                let found = rows(server, mut c, "SELECT doc FROM accounts WHERE name = $1", [pg.Param.text(name)])?
-                let .Some(before) = one(found) else { fail EditError.Missing }
-                let account = decode_account(before)?
+                let .Some(before) = load(server, mut c, name)? else { fail EditError.Missing }
+                let account = before.account.clone()
                 let id = account.blog.apply(change, now)?
-                let done = rows(server, mut c, "UPDATE accounts SET doc = $2 WHERE name = $1 AND doc = $3 RETURNING name", [pg.Param.text(name), pg.Param.text(std.json.encode(account)), pg.Param.text(before)])?
-                if !done.is_empty() { break id }
+                if store_change(server, mut c, before, account)? { break id }
                 continue(tries + 1)
             }
         })

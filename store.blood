@@ -22,7 +22,7 @@ pub service Store {
     /// The blogs that asked to be on Discover.
     fn directory() -> Vec<Listing> fails { Down }
     fn create(account: Account, limit: u64) fails { StoreError, Down }
-    /// Writes back an account that already exists.
+    /// Writes back an account that already exists. Its posts change only through `apply`.
     fn put(account: Account) fails { Down }
     fn apply(name: str, change: Change, now: i64) -> u64 fails { EditError, Down }
     /// Changes only the password, so a save made meanwhile isn't undone.

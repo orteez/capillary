@@ -95,7 +95,7 @@ const TYPING = `(async () => {
   return times
 })()`
 
-const EDITOR_READY = `document.getElementById('status')?.textContent === 'Saved'`
+const EDITOR_READY = `document.getElementById('status')?.textContent.startsWith('Saved')`
 const PAGE_READY = `document.readyState === 'complete'`
 
 export async function measurePhone(site, cookie, posts) {

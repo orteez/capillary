@@ -3,7 +3,7 @@
 # capillary
 
 A small blogging app with an editor made for phones. Written in
-[Blood](https://github.com/anomalyco/blood), with plain JavaScript for the editor.
+[Blood](https://blood-lang.org), with plain JavaScript for the editor.
 
 ## Run
 
@@ -138,7 +138,7 @@ node bench/run.mjs                    # speed and size, see PERFORMANCE.md
 | `static/icon.svg` | The logo; the PNGs beside it are the app icons and link preview |
 | `discover.blood` | Tags, and finding blogs and posts |
 | `store.blood` | `Store` service, and its in-memory version for tests |
-| `db.blood` | `Store` in Postgres: one row of JSON per account |
+| `db.blood` | `Store` in Postgres: a row of JSON for each account and each post |
 | `r2.blood` | Signed requests and links for the image bucket |
 | `setup.blood` | The owner, the session key and the import from files |
 | `pages.blood` | HTML and RSS |

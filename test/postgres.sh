@@ -31,7 +31,9 @@ app() {
 
 app
 node "$(dirname "$0")/postgres.mjs" "http://127.0.0.1:$port" first
-# A new process on the same database, as after an update.
+# A new process on the same database, as after an update. First put the posts back inside
+# the account rows, where earlier versions kept them, so that start-up has to move them.
 docker rm -f "$name" >/dev/null
+docker exec "$name-db" psql -q -v ON_ERROR_STOP=1 -U postgres -c "UPDATE accounts a SET doc = jsonb_set(a.doc::jsonb, '{blog,posts}', coalesce((SELECT jsonb_agg(p.doc::jsonb ORDER BY p.id) FROM posts p WHERE p.owner = a.name), '[]'))::text; DELETE FROM posts"
 app
 node "$(dirname "$0")/postgres.mjs" "http://127.0.0.1:$port" again
