@@ -413,7 +413,8 @@ fn change_draft(site: Site, name: str, id: u64, change: Change) -> http.Response
         EditError.Stale => (409, "This post was changed somewhere else.")
         EditError.BadSlug => (422, "The address can use a-z, 0-9 and dashes.")
         EditError.SlugTaken => (422, "Another post already has that address.")
-        EditError.TooBig => (413, "This post is too long, or your blog is full.")
+        EditError.TooBig => (413, "Your blog is full.")
+        EditError.TooLong => (413, "This post or its title is too long.")
         Down { why } => {
             std.sys.Stdio.eprintln("capillary: save for $name: $why")
             (503, "The server couldn't save just now.")
@@ -438,6 +439,7 @@ fn continue_series(name: str, id: u64) -> http.Response needs { std.sys.Stdio, S
     } catch {
         EditError.Missing => (404, "This post no longer exists.", 0)
         EditError.TooBig => (413, "Your blog is full.", 0)
+        EditError.TooLong => (413, "This post is too long.", 0)
         EditError.Stale => (409, "This post was changed somewhere else.", 0)
         EditError.BadSlug => (422, "That address can't be used.", 0)
         EditError.SlugTaken => (422, "Another post already has that address.", 0)
@@ -494,7 +496,7 @@ fn signup(site: Site, req: http.Request) -> http.Response needs { Store, std.sys
         return page_response(422, signup_page("Use 3 to 30 of a-z, 0-9 and dashes. Some names are reserved.", name, example, invite))
     }
     if password.len() < 8 || password.len() > 200 {
-        return page_response(422, signup_page("Use a password of at least 8 characters.", name, example, invite))
+        return page_response(422, signup_page("Use a password of 8 to 200 characters.", name, example, invite))
     }
     if name == site.owner || Store.find(name)?.is_some() {
         return page_response(409, signup_page("That name is taken.", name, example, invite))
@@ -536,7 +538,7 @@ fn change_account(site: Site, account: Account, req: http.Request, closing: bool
     }
     let password = field(form, "password")
     if password.len() < 8 || password.len() > 200 {
-        return page_response(422, account_page(account.name, false, "Use a password of at least 8 characters.", false))
+        return page_response(422, account_page(account.name, false, "Use a password of 8 to 200 characters.", false))
     }
     let next = account.clone()
     next.salt = std.sys.Random.bytes(16) catch { _ => return http.Response.status(500) }
@@ -617,7 +619,7 @@ fn answer(config: Site, attempts: std.sync.Shared<std.sync.Mutex<Vec<Attempt>>>,
             return page_response(429, recover_page("Too many tries. Wait ten minutes.", name))
         }
         if password.len() < 8 || password.len() > 200 {
-            return page_response(422, recover_page("Use a password of at least 8 characters.", name))
+            return page_response(422, recover_page("Use a password of 8 to 200 characters.", name))
         }
         // The owner's password comes from the server's settings, so it has no code.
         if is_name(name) && name != config.owner {
@@ -714,6 +716,7 @@ fn answer(config: Site, attempts: std.sync.Shared<std.sync.Mutex<Vec<Attempt>>>,
             EditError.BadSlug => return http.Response.status(413)
             EditError.SlugTaken => return http.Response.status(413)
             EditError.TooBig => return http.Response.status(413)
+            EditError.TooLong => return http.Response.status(413)
             Down => fail Down { why: "couldn't set up storage" }
         }
         return redirect("/write")

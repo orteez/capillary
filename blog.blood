@@ -68,6 +68,8 @@ pub enum EditError {
     SlugTaken
     /// Past what one blog may hold.
     TooBig
+    /// Longer than one post or title may be.
+    TooLong
 }
 
 /// The looks a writer can choose for their blog, as (name, label). Each one after the first
@@ -276,7 +278,7 @@ pub fn Blog.apply(mut blog: Blog, change: Change, now: i64) -> u64 fails { EditE
         .Save { id, rev, title, body, slug, page, tags, series } => {
             let i = blog.index_of(id)?
             if blog.posts[i].rev != rev { fail .Stale }
-            if title.len() > MAX_TITLE || body.len() > MAX_BODY { fail .TooBig }
+            if title.len() > MAX_TITLE || body.len() > MAX_BODY { fail .TooLong }
             blog.room_for(blog.posts[i].title.len() + blog.posts[i].body.len(), title.len() + body.len())?
             if !slug.is_empty() {
                 if !is_slug(slug) { fail .BadSlug }
@@ -363,7 +365,7 @@ pub fn Blog.apply(mut blog: Blog, change: Change, now: i64) -> u64 fails { EditE
             id
         }
         .Settings { title, intro, listed, theme } => {
-            if title.len() > MAX_TITLE || intro.len() > MAX_INTRO { fail .TooBig }
+            if title.len() > MAX_TITLE || intro.len() > MAX_INTRO { fail .TooLong }
             blog.room_for(blog.intro.len(), intro.len())?
             blog.title = title.clone()
             blog.intro = intro.clone()

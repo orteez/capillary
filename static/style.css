@@ -20,9 +20,10 @@ time { font-variant-numeric: tabular-nums; }
 .date, footer, .empty, time { color: var(--soft); }
 
 header.blog { margin-bottom: 2.5rem; }
-.site { display: inline-block; font-size: 1.2rem; font-weight: 700; color: var(--fg); text-decoration: none; }
+.site { display: inline-block; font-size: 1.2rem; font-weight: 700; color: var(--fg); text-decoration: none; max-width: 100%; }
 header.blog nav { display: flex; flex-wrap: wrap; gap: 0 1.1rem; }
 header.blog nav a { padding: .35rem 0; }
+.posts li > a, .parts a, header.blog nav a { min-width: 0; }
 footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--line); font-size: .9rem; }
 
 /* Title first, then the day, on one line where there's room. */

@@ -7,7 +7,7 @@ const FORGET = ['/write/logout', '/write/account/delete', '/login', '/signup', '
 
 const kept = path => path === '/write' || /^\/write\/\d+$/.test(path) || path.startsWith('/static/')
 
-const say = text => new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline</title><body style="font:1.1rem system-ui;padding:2rem"><p>${text}</p><p><a href="/write">Your posts</a></p>`, { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } })
+const say = text => new Response(`<!doctype html><meta charset="utf-8"><meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline</title><body style="font:1.1rem system-ui;padding:2rem"><p>${text}</p><p><a href="/write">Your posts</a></p>`, { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } })
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()))
