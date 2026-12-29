@@ -12,6 +12,15 @@ test "slugs are plain lowercase words" {
     assert slugify("✨") == ""
 }
 
+test "accented titles make readable addresses" {
+    assert slugify("Über uns") == "uber-uns"
+    assert slugify("Crème Brûlée à la carte") == "creme-brulee-a-la-carte"
+    assert slugify("Straße nach Łódź") == "strasse-nach-lodz"
+    assert slugify("A bird’s eye") == "a-birds-eye"
+    assert slugify("Cafe\u{301} noir") == "cafe-noir"
+    assert slugify("日本") == ""
+}
+
 test "readers see a draft only once it is published, and edits wait for the next publish" {
     let blog = Blog.empty("My blog")
     let id = written(mut blog, "First", "one")?
