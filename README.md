@@ -100,6 +100,7 @@ node --test test/*.test.mjs           # editor text operations
 | `server.blood` | Routes, sign-in, editor API |
 | `static/theme-blood.css` | The Blood theme. Its fonts and their licences (`FONTS.txt`) sit beside it |
 | `static/edit.js` | Editing operations, pure and tested |
+| `static/sync.js` | Telling our own saves from someone else's, pure and tested |
 | `static/editor.js` | Autosave, recovery, keyboard handling |
 | `static/signup.js` | Shows the new blog's address as you type |
 
