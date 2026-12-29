@@ -552,6 +552,30 @@ test "a deleted blog's name can't be taken by someone else" {
     }
 }
 
+test "text is compressed for browsers that take it, and files aren't sent twice" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, Blobs.Memory, std.sys.Stdio.Null, App(test_site(false)) } {
+        std.sys.Fs.make_dir_all("static")?
+        let sheet = "body { margin: 0; }\n".repeat(200)
+        std.sys.write_text("static/style.css", sheet)?
+        let plain = http.call(.Get, "/static/style.css")
+        assert plain.status == 200 && plain.header("content-encoding").is_none() && body_of(plain) == sheet
+        let small = http.call(.Get, "/static/style.css", "Accept-Encoding: gzip, br\r\n")
+        assert small.header("content-encoding") == .Some("br") && small.header("vary") == .Some("Accept-Encoding")
+        assert small.body.len() < 200
+        assert std.text.from_utf8_lossy(brotli.decompress(small.body.as_bytes(), 100_000)?) == sheet
+
+        let tag = plain.header("etag") ?? ""
+        let again = http.call(.Get, "/static/style.css", "If-None-Match: $tag\r\n")
+        assert tag.starts_with("W/") && again.status == 304 && again.body.len() == 0
+        std.sys.write_text("static/style.css", "p {}")?
+        assert http.call(.Get, "/static/style.css", "If-None-Match: $tag\r\n").status == 200
+        // Pages are compressed too, but never kept.
+        let page = http.call(.Get, "/", "Accept-Encoding: br\r\n")
+        assert page.header("content-encoding") == .Some("br") && page.header("etag").is_none()
+        assert !takes_brotli("gzip, br;q=0") && !takes_brotli("abr") && takes_brotli("br")
+    }
+}
+
 const GIF: str = "GIF89a-not-really-a-picture"
 
 test "a writer adds an image, readers see it, and it goes when the blog does" {

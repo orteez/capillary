@@ -1,0 +1,49 @@
+namespace capillary
+
+/// Text shorter than this goes as it is: compressing it saves next to nothing.
+const WORTH_COMPRESSING: u64 = 1_000
+
+fn is_text(content_type: str) -> bool {
+    content_type.starts_with("text/") || content_type.starts_with("application/json") || content_type.starts_with("application/rss+xml") || content_type.starts_with("application/manifest+json") || content_type.starts_with("image/svg+xml")
+}
+
+/// Whether an `Accept-Encoding` header takes Brotli.
+pub fn takes_brotli(header: str) -> bool {
+    for part in header.split(",") {
+        let one = part.replace(" ", "")
+        if one == "br" || (one.starts_with("br;q=") && one != "br;q=0" && one != "br;q=0.0") { return true }
+    }
+    false
+}
+
+/// Names one version of a file. Weak, as the same file is sent compressed or not.
+fn tag_of(bytes: [u8]) -> str {
+    let out = "W/\""
+    std.enc.push_hex(mut out, std.crypto.sha256(bytes), 16)
+    out.push("\"")
+    out
+}
+
+/// The last step for every answer. A file the browser may keep but must ask about gets a
+/// tag, and is answered with "unchanged" when the browser already has it. Text is
+/// compressed for a browser that takes it.
+pub fn deliver(req: http.Request, move answer: http.Response) -> http.Response {
+    if answer.status != 200 { return answer }
+    let out = move answer
+    if (out.header("cache-control") ?? "") == "no-cache" {
+        let tag = tag_of(out.body.as_bytes())
+        if (req.header("if-none-match") ?? "").contains(tag) {
+            let unchanged = http.Response.status(304).with_header("ETag", tag).with_header("Cache-Control", "no-cache")
+            // `status` fills in a line of text, and this answer must have none.
+            unchanged.body = .Empty
+            return unchanged
+        }
+        out = out.with_header("ETag", tag)
+    }
+    if !is_text(out.content_type) || out.body.len() < WORTH_COMPRESSING { return out }
+    out = out.with_header("Vary", "Accept-Encoding")
+    if !takes_brotli(req.header("accept-encoding") ?? "") { return out }
+    let small = brotli.compress(out.body.as_bytes())
+    out.body = .Bytes(move small)
+    out.with_header("Content-Encoding", "br")
+}
