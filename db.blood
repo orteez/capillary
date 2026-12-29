@@ -2,6 +2,16 @@ namespace capillary
 
 const SCHEMA: str = "CREATE TABLE IF NOT EXISTS accounts (name text PRIMARY KEY, doc text NOT NULL); CREATE TABLE IF NOT EXISTS images (owner text NOT NULL REFERENCES accounts(name) ON DELETE CASCADE, file text NOT NULL, PRIMARY KEY (owner, file)); CREATE TABLE IF NOT EXISTS secrets (name text PRIMARY KEY, value text NOT NULL); CREATE TABLE IF NOT EXISTS posts (owner text NOT NULL REFERENCES accounts(name) ON DELETE CASCADE, id bigint NOT NULL, doc text NOT NULL, PRIMARY KEY (owner, id))"
 
+/// What readers' lists need of each post, kept by Postgres itself beside the post:
+/// `card` is the published post without its text, and `live_slug` its address. A NUL
+/// anywhere in the text would stop Postgres reading it, so those are swapped out first.
+const CARDS: [str; 4] = [
+    r#"CREATE OR REPLACE FUNCTION post_json(doc text) RETURNS json LANGUAGE sql IMMUTABLE AS $$ SELECT replace(replace(doc, '\\', '\u005c'), '\u0000', '\ufffd')::json $$"#,
+    r#"CREATE OR REPLACE FUNCTION post_card(doc text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT CASE WHEN l.slug IS NOT NULL THEN '{"id":' || p.id || ',"rev":0,"title":"","body":"","slug":"","page":false,"updated_at":0,"moved_from":' || coalesce(p.moved_from::text, '[]') || ',"live":{"title":' || l.title::text || ',"body":"","slug":' || l.slug::text || ',"page":' || l.page || ',"tags":' || coalesce(l.tags::text, '[]') || ',"published_at":' || l.published_at || ',"updated_at":' || l.updated_at || ',"born":' || coalesce(l.born::text, '""') || '}}' END FROM json_to_record(post_json(doc)) AS p(id text, moved_from json, live json) LEFT JOIN LATERAL json_to_record(p.live) AS l(title json, slug json, page text, tags json, published_at text, updated_at text, born json) ON true $$"#,
+    "ALTER TABLE posts ADD COLUMN IF NOT EXISTS live_slug text GENERATED ALWAYS AS (post_json(doc) #>> '{live,slug}') STORED",
+    "ALTER TABLE posts ADD COLUMN IF NOT EXISTS card text GENERATED ALWAYS AS (post_card(doc)) STORED",
+]
+
 /// Runs one statement on a connection kept from last time, or a new one, and returns the
 /// first column of each row. A connection that breaks is dropped, so the next call dials again.
 fn rows(config: pg.Config, mut idle: Vec<pg.Conn>, sql: str, params: [pg.Param]) -> Vec<str> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { Down } {
@@ -152,6 +162,9 @@ pub layer Store.Postgres(move config: pg.Config): Store needs { std.sys.Net, std
         for statement in SCHEMA.split(";") {
             let _ = ask(server, idle, statement, [])?
         }
+        for statement in CARDS {
+            let _ = ask(server, idle, statement, [])?
+        }
         // Accounts from before posts had their own table.
         let names = ask(server, idle, "SELECT name FROM accounts", [])?
         std.sync.Shared.with_mutex(idle, { mut c =>
@@ -178,6 +191,26 @@ pub layer Store.Postgres(move config: pg.Config): Store needs { std.sys.Net, std
         })
     }
 
+    fn reading(name: str, bodies: Bodies) -> Option<Account> fails { Down } {
+        std.sync.Shared.with_mutex(idle, { mut c =>
+            let found = rows(server, mut c, "SELECT doc FROM accounts WHERE name = $1", [pg.Param.text(name)])?
+            let .Some(row) = one(found) else { return .None }
+            let account = decode_account(row)?
+            // Posts not moved out of the account row yet: read it the long way, which moves them.
+            if !account.blog.posts.is_empty() {
+                let .Some(stored) = load(server, mut c, name)? else { return .None }
+                return .Some(stored.account.clone())
+            }
+            let posts = match bodies {
+                .Titles => rows(server, mut c, "SELECT card FROM posts WHERE owner = $1 AND card IS NOT NULL ORDER BY id", [pg.Param.text(name)])?
+                .One(slug) => rows(server, mut c, "SELECT CASE WHEN live_slug = $2 THEN doc ELSE card END FROM posts WHERE owner = $1 AND card IS NOT NULL ORDER BY id", [pg.Param.text(name), pg.Param.text(slug)])?
+                .All => rows(server, mut c, "SELECT doc FROM posts WHERE owner = $1 AND live_slug IS NOT NULL ORDER BY id", [pg.Param.text(name)])?
+            }
+            for doc in posts { account.blog.posts.push(decode_post(doc)?) }
+            .Some(move account)
+        })
+    }
+
     fn names() -> Vec<str> fails { Down } {
         std.sync.Shared.with_mutex(idle, { mut c => rows(server, mut c, "SELECT name FROM accounts ORDER BY name", [])? })
     }
@@ -188,7 +221,7 @@ pub layer Store.Postgres(move config: pg.Config): Store needs { std.sys.Net, std
         // One row for each blog that has posts, behind its name, which is much quicker
         // than a row for each post. Both lists are in the order of the same column, so one
         // walk matches them up.
-        let lists = ask(server, idle, "SELECT owner || ' [' || string_agg(doc, ',' ORDER BY id) || ']' FROM posts GROUP BY owner ORDER BY owner", [])?
+        let lists = ask(server, idle, "SELECT owner || ' [' || string_agg(card, ',' ORDER BY id) || ']' FROM posts WHERE card IS NOT NULL AND owner IN (SELECT name FROM accounts WHERE post_json(doc) #>> '{blog,listed}' = 'true') GROUP BY owner ORDER BY owner", [])?
         let i: u64 = 0
         for line in lists {
             let at = line.find(" ") catch { _ => continue }

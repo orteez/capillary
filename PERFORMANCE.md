@@ -129,3 +129,10 @@ Same machine and method; the runs are in `bench/results`. A save writes one post
 whole blog: in a blog of 500 it takes 31 ms (was 80) and writes about 1 KB to the database log
 (was 450 KB). Reading one blog is unchanged or a little faster. Discover got slower, 74 ms against
 51 with 100 blogs of 50 posts, because it now gathers each blog's posts from rows.
+
+## 0.1.15: readers read only what they see
+
+Postgres keeps a copy of each published post without its text, and reader pages and Discover read
+that. A post in a blog of 500 takes 1.3 ms (was 10), the home page 1.4 (was 11), and Discover with
+100 blogs of 50 posts 20 (was 74), inside its budget. Saving a very long post costs a little more,
+19 ms against 16 at 195 KB, to make that copy.
