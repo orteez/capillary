@@ -130,11 +130,14 @@ export function blog(title, count, bytes) {
 
 const ownerDoc = async site => JSON.parse(await site.sql("SELECT doc FROM accounts WHERE name = 'owner'"))
 
-/// Replaces the owner's blog, keeping their sign-in. Returns the size of the stored row.
+const quoted = value => `$doc$${JSON.stringify(value)}$doc$`
+const postRows = (owner, posts) => posts.map(p => `INSERT INTO posts VALUES ('${owner}', ${p.id}, ${quoted(p)});\n`).join('')
+
+/// Replaces the owner's blog, keeping their sign-in. Returns the size of what is stored.
 export async function setBlog(site, value) {
-  const text = JSON.stringify({ ...await ownerDoc(site), blog: value })
-  await site.sql(`UPDATE accounts SET doc = $doc$${text}$doc$ WHERE name = 'owner'`)
-  return Buffer.byteLength(text)
+  const row = quoted({ ...await ownerDoc(site), blog: { ...value, posts: [] } })
+  await site.sql(`BEGIN;\nUPDATE accounts SET doc = ${row} WHERE name = 'owner';\nDELETE FROM posts WHERE owner = 'owner';\n${postRows('owner', value.posts)}COMMIT;`)
+  return Buffer.byteLength(JSON.stringify(value))
 }
 
 /// Adds or replaces `count` other listed blogs.
@@ -142,8 +145,9 @@ export async function setOthers(site, count, posts, bytes) {
   const doc = await ownerDoc(site)
   let text = ''
   for (let i = 1; i <= count; i++) {
-    const account = JSON.stringify({ ...doc, name: `writer-${i}`, blog: blog(`Writer ${i}`, posts, bytes) })
-    text += `INSERT INTO accounts VALUES ('writer-${i}', $doc$${account}$doc$) ON CONFLICT (name) DO UPDATE SET doc = excluded.doc;\n`
+    const { posts: written, ...rest } = blog(`Writer ${i}`, posts, bytes)
+    text += `INSERT INTO accounts VALUES ('writer-${i}', ${quoted({ ...doc, name: `writer-${i}`, blog: { ...rest, posts: [] } })}) ON CONFLICT (name) DO UPDATE SET doc = excluded.doc;\n`
+    text += `DELETE FROM posts WHERE owner = 'writer-${i}';\n${postRows(`writer-${i}`, written)}`
   }
   await site.sql(text)
 }
