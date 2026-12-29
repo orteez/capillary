@@ -30,6 +30,9 @@ footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--line);
 .posts li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1.5rem; padding: .55rem 0; }
 .posts time { font-size: .9rem; line-height: 1.83; }
 .date { margin: 0 0 1.75rem; }
+.series { color: var(--soft); margin: -1rem 0 1.75rem; }
+.parts { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 1.5rem; margin: 2rem 0 1rem; }
+.parts a[rel=next] { margin-left: auto; }
 .tags a { display: inline-block; margin-right: .6rem; padding: .2rem 0; }
 
 img { max-width: 100%; height: auto; border-radius: 4px; }

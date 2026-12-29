@@ -4,7 +4,6 @@ Worked through in order, one pull request each. The reasons are in [REVIEW.md](R
 measurements in [PERFORMANCE.md](PERFORMANCE.md), and what counts as success in
 [docs/goals.md](docs/goals.md).
 
-- [ ] Series: posts in order, with previous and next, and "continue in a new part" (after the posts table)
 - [ ] A way back in after a forgotten password
 - [ ] Limits against abuse of open sign-up (uploads, saves, Discover listing)
 - [ ] Requests handled more than one at a time, or two copies behind the proxy
@@ -29,6 +28,7 @@ measurements in [PERFORMANCE.md](PERFORMANCE.md), and what counts as success in
 - [x] CI tests against a real Postgres
 - [x] Posts in their own table
 - [x] Reader pages and Discover read only the posts they show
+- [x] Series: posts in order, with previous and next, and "continue in a new part"
 
 ## Needs a person
 

@@ -103,6 +103,7 @@ const PREVIEW: u32 = 32
 const UPLOAD: u32 = 33
 // Public, like the pages that show it.
 const MEDIA: u32 = 34
+const CONTINUE: u32 = 35
 
 fn new_attempts() -> std.sync.Shared<std.sync.Mutex<Vec<Attempt>>> {
     std.sync.Shared.new_mutex<Vec<Attempt>>([])
@@ -287,13 +288,13 @@ fn path_id(req: http.Request) -> u64 {
 
 /// A reader's page from one blog: its home (all posts, or those with `tag`), its feed, or
 /// the post at `slug`.
-fn blog_page(site: Site, name: str, route: u32, slug: str, tag: str) -> http.Response needs { Store } fails { Down } {
+fn blog_page(site: Site, name: str, route: u32, slug: str, tag: str, series: str) -> http.Response needs { Store } fails { Down } {
     let bodies = if route == HOME { Bodies.Titles } else if route == FEED { Bodies.All } else { Bodies.One(slug.clone()) }
     let .Some(account) = open_reader(name, bodies)? else { return not_found() }
     let base = if site.subdomains { "" } else { "/@${account.name}" }
     let blog = account.blog.clone()
     let front = if site.subdomains { site.base_url.clone() } else { "" }
-    if route == HOME { return page_response(200, home_page(blog, base, front, clean_tag(tag))) }
+    if route == HOME { return page_response(200, home_page(blog, base, front, clean_tag(tag), clean_series(series))) }
     if route == FEED {
         return http.Response.text(200, feed(blog, site.address(account.name), site.base_url)).with_content_type("application/rss+xml; charset=utf-8")
     }
@@ -361,6 +362,15 @@ fn upload(name: str, req: http.Request) -> http.Response needs { std.sys.Stdio, 
 @derive(std.Json)
 struct Failure { error: str, draft: Option<Draft> }
 
+/// The names of a blog's series, for the editor to suggest.
+fn series_names(blog: Blog) -> Vec<str> {
+    let out: Vec<str> = []
+    for p in blog.posts {
+        if !p.series.is_empty() && !out.any({ n => same_series(n, p.series) }) { out.push(p.series.clone()) }
+    }
+    out
+}
+
 fn find_draft(site: Site, name: str, id: u64) -> Option<Draft> needs { Store } fails { Down } {
     let .Some(account) = Store.find(name)? else { return .None }
     let i = account.blog.index_of(id) catch { _ => return .None }
@@ -392,7 +402,30 @@ fn change_draft(site: Site, name: str, id: u64, change: Change) -> http.Response
 }
 
 @derive(std.Json)
-struct SaveBody { rev: u64, title: str, body: str, slug: str, page: bool, tags: Vec<str> = [] }
+struct Made { id: u64 }
+
+/// Starts the next part of a series and answers with the new draft's id.
+fn continue_series(name: str, id: u64) -> http.Response needs { std.sys.Stdio, Store, std.sys.Clock } fails { Down } {
+    let (status, message, made): (u16, str, u64) = try {
+        let next = Store.apply(name, .Continue { id }, now_secs())?
+        (200, "", next)
+    } catch {
+        EditError.Missing => (404, "This post no longer exists.", 0)
+        EditError.TooBig => (413, "Your blog is full.", 0)
+        EditError.Stale => (409, "This post was changed somewhere else.", 0)
+        EditError.BadSlug => (422, "That address can't be used.", 0)
+        EditError.SlugTaken => (422, "Another post already has that address.", 0)
+        Down { why } => {
+            std.sys.Stdio.eprintln("capillary: new part for $name: $why")
+            (503, "The server couldn't save just now.", 0)
+        }
+    }
+    if status == 200 { return http.Response.json(200, Made { id: made }) }
+    http.Response.json(status, Failure { error: message, draft: .None })
+}
+
+@derive(std.Json)
+struct SaveBody { rev: u64, title: str, body: str, slug: str, page: bool, tags: Vec<str> = [], series: str = "" }
 
 @derive(std.Json)
 struct PreviewBody { body: str }
@@ -400,7 +433,7 @@ struct PreviewBody { body: str }
 fn save(site: Site, name: str, req: http.Request) -> http.Response needs { std.sys.Stdio, Store, std.sys.Clock } fails { Down } {
     let sent = std.json.decode<SaveBody>(body_text(req)) catch { _ => return http.Response.status(400) }
     let id = path_id(req)
-    change_draft(site, name, id, .Save { id, rev: sent.rev, title: sent.title.clone(), body: sent.body.clone(), slug: sent.slug.clone(), page: sent.page, tags: sent.tags.clone() })?
+    change_draft(site, name, id, .Save { id, rev: sent.rev, title: sent.title.clone(), body: sent.body.clone(), slug: sent.slug.clone(), page: sent.page, tags: sent.tags.clone(), series: sent.series.clone() })?
 }
 
 fn preview(req: http.Request) -> http.Response {
@@ -482,7 +515,7 @@ fn answer(config: Site, attempts: std.sync.Shared<std.sync.Mutex<Vec<Attempt>>>,
         if route == ASSET { return asset(config, req.param(0) ?? "") }
         // A blog's subdomain holds only its own images.
         if route == MEDIA && (req.param(0) ?? "") == name { return picture(name, req.param(1) ?? "", "")? }
-        if route == HOME || route == FEED || route == POST { return blog_page(config, name, route, req.param(0) ?? "", query(req, "tag"))? }
+        if route == HOME || route == FEED || route == POST { return blog_page(config, name, route, req.param(0) ?? "", query(req, "tag"), query(req, "series"))? }
         return not_found()
     }
 
@@ -504,7 +537,7 @@ fn answer(config: Site, attempts: std.sync.Shared<std.sync.Mutex<Vec<Attempt>>>,
             if !tail.is_empty() && tail != "feed.xml" && !is_slug(tail) { return not_found() }
             return redirect("${config.address(name)}/$tail")
         }
-        return blog_page(config, name, kind, slug, query(req, "tag"))?
+        return blog_page(config, name, kind, slug, query(req, "tag"), query(req, "series"))?
     }
     if route == FEED || route == POST { return not_found() }
     if route == DISCOVER { return page_response(200, discover_page(config, Store.directory()?, query(req, "q"), query(req, "tag"))) }
@@ -583,7 +616,7 @@ fn answer(config: Site, attempts: std.sync.Shared<std.sync.Mutex<Vec<Attempt>>>,
     if route == EDIT {
         let id = path_id(req)
         let .Some(draft) = find_draft(config, name, id)? else { return redirect("/write") }
-        return private_page(editor_page(draft))
+        return private_page(editor_page(draft, series_names(account.blog)))
     }
     if route == NEW {
         let id = Store.apply(name, .Create, now_secs()) catch { _ => return redirect("/write") }
@@ -649,6 +682,7 @@ fn answer(config: Site, attempts: std.sync.Shared<std.sync.Mutex<Vec<Attempt>>>,
     let id = path_id(req)
     if route == PUBLISH { return change_draft(config, name, id, .Publish { id })? }
     if route == UNPUBLISH { return change_draft(config, name, id, .Unpublish { id })? }
+    if route == CONTINUE { return continue_series(name, id)? }
     change_draft(config, name, id, .Delete { id })?
 }
 
@@ -690,6 +724,7 @@ pub layer App(move site: Site): http.App needs { Store, Blobs, std.sys.Clock, st
         b.add(.Post, "/api/posts/{id}/publish", PUBLISH)?
         b.add(.Post, "/api/posts/{id}/unpublish", UNPUBLISH)?
         b.add(.Post, "/api/posts/{id}/delete", DELETE)?
+        b.add(.Post, "/api/posts/{id}/continue", CONTINUE)?
         b.add(.Post, "/api/preview", PREVIEW)?
         b.add(.Post, "/api/images", UPLOAD)?
         b.add(.Get, "/media/{blog}/{file}", MEDIA)?

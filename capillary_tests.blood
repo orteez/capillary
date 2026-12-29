@@ -2,7 +2,7 @@ namespace capillary
 
 priv fn written(mut blog: Blog, title: str, body: str) -> u64 fails { EditError } {
     let id = blog.apply(.Create, 1)?
-    blog.apply(.Save { id, rev: 1, title: title.clone(), body: body.clone(), slug: "", page: false, tags: [] }, 2)?
+    blog.apply(.Save { id, rev: 1, title: title.clone(), body: body.clone(), slug: "", page: false, tags: [], series: "" }, 2)?
     id
 }
 
@@ -57,7 +57,7 @@ test "the posts list warns when the blog is nearly full" {
     let big = "x".repeat(MAX_BODY)
     for i in 0..61 {
         assert applied(mut account.blog, .Create)
-        assert applied(mut account.blog, .Save { id: i + 1, rev: 1, title: "t", body: big.clone(), slug: "", page: false, tags: [] })
+        assert applied(mut account.blog, .Save { id: i + 1, rev: 1, title: "t", body: big.clone(), slug: "", page: false, tags: [], series: "" })
     }
     assert list_page(account, "https://blog.example/@ada", []).contains("Your blog is 81% full")
 }
@@ -68,27 +68,27 @@ test "a blog stops growing at its limit, and can still shrink" {
     let saved: u64 = 0
     while saved < 200 {
         assert applied(mut blog, .Create)
-        if !applied(mut blog, .Save { id: saved + 1, rev: 1, title: "t", body: big.clone(), slug: "", page: false, tags: [] }) { break }
+        if !applied(mut blog, .Save { id: saved + 1, rev: 1, title: "t", body: big.clone(), slug: "", page: false, tags: [], series: "" }) { break }
         saved += 1
     }
     assert saved == 74
     // Publishing keeps a second copy, so it counts too.
     assert !applied(mut blog, .Publish { id: 1 })
-    assert applied(mut blog, .Save { id: 1, rev: 2, title: "t", body: "small", slug: "", page: false, tags: [] })
+    assert applied(mut blog, .Save { id: 1, rev: 2, title: "t", body: "small", slug: "", page: false, tags: [], series: "" })
     assert applied(mut blog, .Publish { id: 1 })
 }
 
 test "readers see a draft only once it is published, and edits wait for the next publish" {
     let blog = Blog.empty("My blog")
     let id = written(mut blog, "First", "one")?
-    assert !home_page(blog, "", "", "").contains("First")
+    assert !home_page(blog, "", "", "", "").contains("First")
     blog.apply(.Publish { id }, 100)?
-    assert home_page(blog, "", "", "").contains("href=\"/first\"")
-    blog.apply(.Save { id, rev: blog.posts[0].rev, title: "Renamed", body: "two", slug: "first", page: false, tags: [] }, 200)?
+    assert home_page(blog, "", "", "", "").contains("href=\"/first\"")
+    blog.apply(.Save { id, rev: blog.posts[0].rev, title: "Renamed", body: "two", slug: "first", page: false, tags: [], series: "" }, 200)?
     assert blog.posts[0].has_changes()
-    assert !home_page(blog, "", "", "").contains("Renamed")
+    assert !home_page(blog, "", "", "", "").contains("Renamed")
     blog.apply(.Publish { id }, 300)?
-    assert home_page(blog, "", "", "").contains("Renamed")
+    assert home_page(blog, "", "", "", "").contains("Renamed")
     let .Some(live) = blog.posts[0].live else { fail EditError.Missing }
     assert live.published_at == 100 && live.updated_at == 300
 }
@@ -96,7 +96,7 @@ test "readers see a draft only once it is published, and edits wait for the next
 test "a save from an old copy is refused and changes nothing" {
     let blog = Blog.empty("My blog")
     let id = written(mut blog, "First", "one")?
-    let refused = try blog.apply(.Save { id, rev: 1, title: "Old", body: "old", slug: "", page: false, tags: [] }, 3)
+    let refused = try blog.apply(.Save { id, rev: 1, title: "Old", body: "old", slug: "", page: false, tags: [], series: "" }, 3)
     assert refused.is_err()
     assert blog.posts[0].body == "one"
 }
@@ -412,6 +412,41 @@ test "a writer picks a theme, and only their readers get it" {
         // A name that isn't a theme never reaches the page.
         assert http.call(.Post, "/write/settings", ada, "title=Ada&intro=x&theme=%22%3E%3Cb").status == 303
         assert !body_of(http.call(.Get, "/@ada")).contains("/static/theme-")
+    }
+}
+
+const PART: str = "{\"rev\":1,\"title\":\"One\",\"body\":\"first words\",\"slug\":\"one\",\"page\":false,\"series\":\" Walking <notes> \"}"
+
+test "parts of a series are linked in the order they were published" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, Blobs.Memory, std.sys.Stdio.Null, App(test_site(false)) } {
+        let ada = joined("ada")
+        let api = as_api(ada, "ada")
+        assert http.call(.Post, "/write/new", ada).status == 303
+        assert http.call(.Post, "/api/posts/1", api, PART).status == 200
+        assert http.call(.Post, "/api/posts/1/publish", api).status == 200
+        assert body_of(http.call(.Get, "/@ada/one")).contains("Part of <a href=\"/@ada?series=Walking%20%3Cnotes%3E\">Walking &lt;notes&gt;</a>")
+
+        // The next part starts as a draft in the same series, and a second tap reuses it.
+        assert body_of(http.call(.Post, "/api/posts/1/continue", api)).contains("\"id\":2")
+        assert body_of(http.call(.Post, "/api/posts/1/continue", api)).contains("\"id\":2")
+        assert body_of(http.call(.Get, "/write/2", ada)).contains("Walking &lt;notes&gt;")
+        // "New post" doesn't take that draft over.
+        assert http.call(.Post, "/write/new", ada).header("location") == .Some("/write/3")
+
+        let two = "{\"rev\":1,\"title\":\"Two\",\"body\":\"more\",\"slug\":\"two\",\"page\":false,\"series\":\"walking <notes>\"}"
+        assert http.call(.Post, "/api/posts/2", api, two).status == 200
+        assert !body_of(http.call(.Get, "/@ada/one")).contains("href=\"/@ada/two\"")
+        assert http.call(.Post, "/api/posts/2/publish", api).status == 200
+
+        let first = body_of(http.call(.Get, "/@ada/one"))
+        assert first.contains("Part 1 of 2") && first.contains("rel=\"next\" href=\"/@ada/two\"") && !first.contains("rel=\"prev\"")
+        let second = body_of(http.call(.Get, "/@ada/two"))
+        assert second.contains("Part 2 of 2") && second.contains("rel=\"prev\" href=\"/@ada/one\"") && !second.contains("rel=\"next\"")
+
+        let page = body_of(http.call(.Get, "/@ada?series=WALKING+%3Cnotes%3E"))
+        assert page.contains("href=\"/@ada/one\"") && page.contains("href=\"/@ada/two\"")
+        assert !body_of(http.call(.Get, "/@ada?series=other")).contains("href=\"/@ada/one\"")
+        assert http.call(.Post, "/api/posts/9/continue", api).status == 404
     }
 }
 

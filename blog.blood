@@ -13,6 +13,7 @@ pub struct Live {
     /// The address it was first published at, if it has moved since. Feed readers know a
     /// post by it.
     pub born: str = ""
+    pub series: str = ""
 }
 
 /// A post or page. The draft fields are what the editor changes; readers only get `live`.
@@ -31,6 +32,8 @@ pub struct Post {
     pub live: Option<Live>
     /// Addresses readers were given before, which still lead here.
     pub moved_from: Vec<str> = []
+    /// The name of the series this is a part of, or "".
+    pub series: str = ""
 }
 
 @derive(std.Json)
@@ -47,7 +50,9 @@ pub struct Blog {
 
 pub enum Change {
     Create
-    Save { id: u64, rev: u64, title: str, body: str, slug: str, page: bool, tags: Vec<str> }
+    Save { id: u64, rev: u64, title: str, body: str, slug: str, page: bool, tags: Vec<str>, series: str }
+    /// A new draft that is the next part of this post's series.
+    Continue { id: u64 }
     Publish { id: u64 }
     Unpublish { id: u64 }
     Delete { id: u64 }
@@ -180,6 +185,19 @@ fn free_slug(blog: Blog, post: Post) -> str {
     }
 }
 
+pub const MAX_SERIES: u64 = 80
+
+/// A series name on one line, no longer than `MAX_SERIES` bytes. `sync.js` does the same.
+pub fn clean_series(raw: str) -> str {
+    let name = raw.replace("\n", " ").replace("\r", " ").trim().clone()
+    if name.len() <= MAX_SERIES { return name }
+    let end = name.floor_char_boundary(MAX_SERIES)
+    name[0..end].trim().clone()
+}
+
+/// Whether two names mean the same series: capitals don't matter.
+pub fn same_series(a: str, b: str) -> bool { std.text.lower(a) == std.text.lower(b) }
+
 /// How many former addresses a post keeps.
 const MAX_MOVES: u64 = 10
 
@@ -227,7 +245,7 @@ pub fn Blog.apply(mut blog: Blog, change: Change, now: i64) -> u64 fails { EditE
         .Create => {
             // Reuse an untouched draft, so tapping "New" twice doesn't pile up blanks.
             for p in blog.posts {
-                if p.title.is_empty() && p.body.is_empty() && p.live.is_none() { return p.id }
+                if p.title.is_empty() && p.body.is_empty() && p.series.is_empty() && p.live.is_none() { return p.id }
             }
             if blog.posts.len() >= MAX_POSTS { fail .TooBig }
             let id = blog.next_id
@@ -235,7 +253,7 @@ pub fn Blog.apply(mut blog: Blog, change: Change, now: i64) -> u64 fails { EditE
             blog.posts.push(Post { id, rev: 1, title: "", body: "", slug: "", page: false, updated_at: now, live: .None, moved_from: [] })
             id
         }
-        .Save { id, rev, title, body, slug, page, tags } => {
+        .Save { id, rev, title, body, slug, page, tags, series } => {
             let i = blog.index_of(id)?
             if blog.posts[i].rev != rev { fail .Stale }
             if title.len() > MAX_TITLE || body.len() > MAX_BODY { fail .TooBig }
@@ -249,9 +267,33 @@ pub fn Blog.apply(mut blog: Blog, change: Change, now: i64) -> u64 fails { EditE
             blog.posts[i].slug = slug.clone()
             blog.posts[i].page = page
             blog.posts[i].tags = clean_tags(tags)
+            blog.posts[i].series = clean_series(series)
             blog.posts[i].rev += 1
             blog.posts[i].updated_at = now
             id
+        }
+        .Continue { id } => {
+            let from = blog.index_of(id)?
+            let series = blog.posts[from].series.clone()
+            let tags = blog.posts[from].tags.clone()
+            // Reuse a blank draft, as `Create` does.
+            for i in 0..blog.posts.len() {
+                let p = blog.posts[i].clone()
+                let blank = p.title.is_empty() && p.body.is_empty() && p.live.is_none() && p.id != id
+                if blank && (p.series.is_empty() || same_series(p.series, series)) {
+                    if p.series == series && p.tags == tags { return p.id }
+                    blog.posts[i].series = series.clone()
+                    blog.posts[i].tags = tags.clone()
+                    blog.posts[i].rev += 1
+                    blog.posts[i].updated_at = now
+                    return p.id
+                }
+            }
+            if blog.posts.len() >= MAX_POSTS { fail .TooBig }
+            let next = blog.next_id
+            blog.next_id += 1
+            blog.posts.push(Post { id: next, rev: 1, title: "", body: "", slug: "", page: false, tags, updated_at: now, live: .None, moved_from: [], series })
+            next
         }
         .Publish { id } => {
             let i = blog.index_of(id)?
@@ -281,6 +323,7 @@ pub fn Blog.apply(mut blog: Blog, change: Change, now: i64) -> u64 fails { EditE
                 published_at: first,
                 updated_at: now,
                 born,
+                series: blog.posts[i].series.clone(),
             }
             blog.posts[i].live = .Some(move live)
             id
@@ -314,7 +357,7 @@ pub fn Blog.apply(mut blog: Blog, change: Change, now: i64) -> u64 fails { EditE
 /// Whether the draft differs from what readers see.
 pub fn Post.has_changes(post: Post) -> bool {
     if post.live is .Some(live) {
-        live.title != post.title || live.body != post.body || live.slug != post.slug || live.page != post.page || live.tags != post.tags
+        live.title != post.title || live.body != post.body || live.slug != post.slug || live.page != post.page || live.tags != post.tags || live.series != post.series
     } else {
         false
     }

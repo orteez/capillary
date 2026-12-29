@@ -20,6 +20,17 @@ export function tidyTags(raw = []) {
   return out
 }
 
+// The same as `clean_series` in `blog.blood`.
+export function tidySeries(raw = '') {
+  let name = '', size = 0
+  for (const char of raw.replace(/[\r\n]/g, ' ').trim()) {
+    size += bytes.encode(char).length
+    if (size > 80) break
+    name += char
+  }
+  return name.trim()
+}
+
 // A 53-bit hash (cyrb53), so that remembering many sends takes little of the phone's storage.
 function hash(text) {
   let a = 0xdeadbeef, b = 0x41c6ce57
@@ -33,10 +44,13 @@ function hash(text) {
   return 4294967296 * (2097151 & b) + (a >>> 0)
 }
 
-export const mark = draft => ({
-  print: hash(JSON.stringify([draft.title, draft.body, draft.page, tidyTags(draft.tags)])),
-  slug: draft.slug,
-})
+export const mark = draft => {
+  const parts = [draft.title, draft.body, draft.page, tidyTags(draft.tags)]
+  // Left out when empty, so marks kept from before series still match.
+  const series = tidySeries(draft.series)
+  if (series) parts.push(series)
+  return { print: hash(JSON.stringify(parts)), slug: draft.slug }
+}
 
 // Whether `draft` holds what `sent` marks. An address left empty may have been filled in
 // since, by publishing.
