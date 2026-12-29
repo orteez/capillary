@@ -1,0 +1,122 @@
+namespace capillary
+
+/// An S3-compatible bucket, which is what Cloudflare R2 offers.
+pub struct Bucket {
+    /// `https://<account>.r2.cloudflarestorage.com`, without a closing slash.
+    pub endpoint: str
+    pub bucket: str
+    pub zone: str = "auto"
+    pub key_id: str
+    pub secret: str
+}
+
+/// How long a link to an image works.
+pub const LINK_SECS: u64 = 300
+
+fn bytes_of(s: str) -> Vec<u8> { std.slice.to_vec(std.bytes.of_str(s)) }
+
+fn hmac(key: Vec<u8>, message: str) -> Vec<u8> {
+    let tag = std.crypto.hmac_sha256(key, std.bytes.of_str(message))
+    std.slice.to_vec(tag)
+}
+
+fn sha_hex(data: [u8]) -> str {
+    let sum = std.crypto.sha256(data)
+    std.enc.hex_str(sum)
+}
+
+/// `20130524T000000Z`, the only way the signature writes a time.
+pub fn amz_date(secs: i64) -> str {
+    std.time.format_rfc3339(std.time.Timestamp { ns: secs * 1_000_000_000 }).replace("-", "").replace(":", "")
+}
+
+/// AWS Signature Version 4 over an already canonical request.
+fn signature(b: Bucket, when: str, canonical: str) -> str {
+    let day: view str = when[0..8]
+    let scope = "$day/${b.zone}/s3/aws4_request"
+    let to_sign = "AWS4-HMAC-SHA256\n$when\n$scope\n${sha_hex(std.bytes.of_str(canonical))}"
+    let key = hmac(bytes_of("AWS4${b.secret}"), day.to_owned())
+    key = hmac(key, b.zone)
+    key = hmac(key, "s3")
+    key = hmac(key, "aws4_request")
+    std.enc.hex_str(hmac(key, to_sign).view_of())
+}
+
+/// A query that lets whoever holds it GET `path` on `host` for `expires` seconds. Keys here
+/// are only letters, digits, dashes, dots and slashes, so the path needs no escaping.
+pub fn presigned_query(b: Bucket, host: str, path: str, secs: i64, expires: u64) -> str {
+    let when = amz_date(secs)
+    let day: view str = when[0..8]
+    let query = "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=${b.key_id}%2F$day%2F${b.zone}%2Fs3%2Faws4_request&X-Amz-Date=$when&X-Amz-Expires=$expires&X-Amz-SignedHeaders=host"
+    let canonical = "GET\n$path\n$query\nhost:$host\n\nhost\nUNSIGNED-PAYLOAD"
+    "$query&X-Amz-Signature=${signature(b, when, canonical)}"
+}
+
+fn Bucket.host(b: Bucket) -> str {
+    let at = b.endpoint.find("://") catch { _ => return b.endpoint.clone() }
+    let rest: view str = b.endpoint[at + 3..]
+    rest.to_owned()
+}
+
+/// Where the images' bytes are kept.
+pub service Blobs {
+    fn put(key: str, bytes: Vec<u8>, kind: str) fails { Down }
+    fn delete(key: str) fails { Down }
+    /// An address the reader's browser can fetch `key` from for a short while.
+    fn link(key: str) -> str
+}
+
+/// For tests.
+pub layer Blobs.Memory: Blobs {
+    fn put(key: str, bytes: Vec<u8>, kind: str) {}
+    fn delete(key: str) {}
+    fn link(key: str) -> str { "https://blobs.test/$key" }
+}
+
+/// Sends one signed request without a query and returns the status.
+fn send(b: Bucket, method: http.Method, key: str, move body: Vec<u8>, kind: str) -> u16 needs { http.Client, std.sys.Clock } fails { Down } {
+    let path = "/${b.bucket}/$key"
+    let when = amz_date(std.sys.Clock.wall().ns / 1_000_000_000)
+    let day: view str = when[0..8]
+    let payload = sha_hex(body.view_of())
+    let verb = if method is .Put { "PUT" } else { "DELETE" }
+    let signed = "host;x-amz-content-sha256;x-amz-date"
+    let canonical = "$verb\n$path\n\nhost:${b.host()}\nx-amz-content-sha256:$payload\nx-amz-date:$when\n\n$signed\n$payload"
+    let auth = "AWS4-HMAC-SHA256 Credential=${b.key_id}/$day/${b.zone}/s3/aws4_request, SignedHeaders=$signed, Signature=${signature(b, when, canonical)}"
+    let status: u16 = try {
+        let req = http.ClientRequest.new(method, "${b.endpoint}$path")
+            .with_header("x-amz-content-sha256", payload)?
+            .with_header("x-amz-date", when)?
+            .with_header("authorization", auth)?
+        if method is .Put {
+            req = req.with_header("content-type", kind)?.with_bytes_body(move body)
+        }
+        let res = http.Client.execute(req)?
+        res.status
+    } catch {
+        http.ClientError.Request { kind, .. } => fail Down { why: "bucket: $kind" }
+        http.ClientError.Response { status, .. } => fail Down { why: "bucket: answered $status" }
+        http.InvalidHeader.EmptyName | http.InvalidHeader.BadNameByte { .. } | http.InvalidHeader.BadValueByte { .. } | http.InvalidHeader.EmptyBearerToken => fail Down { why: "bucket: a key or name has characters a request can't carry" }
+    }
+    status
+}
+
+pub layer Blobs.R2(move bucket: Bucket): Blobs needs { http.Client, std.sys.Clock } {
+    let b: Bucket = move bucket
+
+    fn put(key: str, bytes: Vec<u8>, kind: str) fails { Down } {
+        let status = send(b, .Put, key, bytes.clone(), kind)?
+        if status != 200 { fail Down { why: "bucket: upload answered $status" } }
+    }
+
+    fn delete(key: str) fails { Down } {
+        let status = send(b, .Delete, key, [], "")?
+        if status != 204 && status != 200 { fail Down { why: "bucket: delete answered $status" } }
+    }
+
+    fn link(key: str) -> str {
+        let path = "/${b.bucket}/$key"
+        let now = std.sys.Clock.wall().ns / 1_000_000_000
+        "${b.endpoint}$path?${presigned_query(b, b.host(), path, now, LINK_SECS)}"
+    }
+}

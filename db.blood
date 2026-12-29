@@ -1,0 +1,166 @@
+namespace capillary
+
+const SCHEMA: str = "CREATE TABLE IF NOT EXISTS accounts (name text PRIMARY KEY, doc text NOT NULL); CREATE TABLE IF NOT EXISTS images (owner text NOT NULL REFERENCES accounts(name) ON DELETE CASCADE, file text NOT NULL, PRIMARY KEY (owner, file)); CREATE TABLE IF NOT EXISTS secrets (name text PRIMARY KEY, value text NOT NULL)"
+
+/// Runs one statement on a connection kept from last time, or a new one, and returns the
+/// first column of each row. A connection that breaks is dropped, so the next call dials again.
+fn rows(config: pg.Config, mut idle: Vec<pg.Conn>, sql: str, params: [pg.Param]) -> Vec<str> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { Down } {
+    // A database restart leaves dead connections behind. Find that out before using one.
+    while !idle.is_empty() {
+        let kept = idle.pop() catch { _ => break }
+        if kept.check_idle() {
+            idle.push(move kept)
+            break
+        }
+        kept.close()
+    }
+    if idle.is_empty() {
+        try { idle.push(pg.connect(config.clone())?) } catch { e => fail Down { why: "database: $e" } }
+    }
+    let conn = idle.pop() catch { _ => fail Down { why: "database: no connection" } }
+    let result = try conn.query(sql, params, 0, .None)
+    if conn.is_closed() { conn.close() } else { idle.push(move conn) }
+    let out: Vec<str> = []
+    match result {
+        .Ok(found) => {
+            for row in found.rows {
+                if row.len() > 0 && row[0] is .Some(value) { out.push(std.text.from_utf8_lossy(value.view_of())) }
+            }
+        }
+        .Err(e) => fail Down { why: "database: $e" }
+    }
+    out
+}
+
+/// Postgres counts in signed numbers, so "no limit" has to fit in one.
+fn bigint(n: u64) -> str {
+    let top: u64 = 9_223_372_036_854_775_807
+    let fits = if n > top { top } else { n }
+    "$fits"
+}
+
+/// `rows` with a connection from the pool.
+fn ask(config: pg.Config, idle: std.sync.Shared<std.sync.Mutex<Vec<pg.Conn>>>, sql: str, params: [pg.Param]) -> Vec<str> needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { Down } {
+    std.sync.Shared.with_mutex(idle, { mut c => rows(config, mut c, sql, params)? })
+}
+
+fn one(found: Vec<str>) -> Option<str> {
+    if found.is_empty() { .None } else { .Some(found[0].clone()) }
+}
+
+fn decode_account(doc: str) -> Account fails { Down } {
+    std.json.decode<Account>(doc) catch { _ => fail Down { why: "an account in the database isn't valid JSON" } }
+}
+
+fn decode_all(docs: Vec<str>) -> Vec<Account> fails { Down } {
+    let out: Vec<Account> = []
+    for doc in docs { out.push(decode_account(doc)?) }
+    out
+}
+
+/// Accounts as JSON, one row each, in Postgres.
+///
+/// A change is written only if the row still holds what was read, and tried again otherwise,
+/// so two copies of the app can't lose each other's saves.
+pub layer Store.Postgres(move config: pg.Config): Store needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    let server: pg.Config = move config
+    let idle: std.sync.Shared<std.sync.Mutex<Vec<pg.Conn>>> = std.sync.Shared.new_mutex<Vec<pg.Conn>>([])
+    defer close_all(move idle)
+
+    fn prepare() fails { Down } {
+        for statement in SCHEMA.split(";") {
+            let _ = ask(server, idle, statement, [])?
+        }
+    }
+
+    fn recall(name: str) -> Option<str> fails { Down } {
+        let found = std.sync.Shared.with_mutex(idle, { mut c => rows(server, mut c, "SELECT value FROM secrets WHERE name = $1", [pg.Param.text(name)])? })
+        one(found)
+    }
+
+    fn keep(name: str, value: str) -> str fails { Down } {
+        let _ = std.sync.Shared.with_mutex(idle, { mut c => rows(server, mut c, "INSERT INTO secrets (name, value) VALUES ($1, $2) ON CONFLICT DO NOTHING", [pg.Param.text(name), pg.Param.text(value)])? })
+        let found = std.sync.Shared.with_mutex(idle, { mut c => rows(server, mut c, "SELECT value FROM secrets WHERE name = $1", [pg.Param.text(name)])? })
+        let .Some(kept) = one(found) else { fail Down { why: "database: a stored value went missing" } }
+        kept.clone()
+    }
+
+    fn find(name: str) -> Option<Account> fails { Down } {
+        let found = std.sync.Shared.with_mutex(idle, { mut c => rows(server, mut c, "SELECT doc FROM accounts WHERE name = $1", [pg.Param.text(name)])? })
+        let .Some(doc) = one(found) else { return .None }
+        .Some(decode_account(doc)?)
+    }
+
+    fn names() -> Vec<str> fails { Down } {
+        std.sync.Shared.with_mutex(idle, { mut c => rows(server, mut c, "SELECT name FROM accounts ORDER BY name", [])? })
+    }
+
+    fn directory() -> Vec<Listing> fails { Down } {
+        let docs = std.sync.Shared.with_mutex(idle, { mut c => rows(server, mut c, "SELECT doc FROM accounts ORDER BY name", [])? })
+        directory_of(decode_all(docs)?)
+    }
+
+    fn create(account: Account, limit: u64) fails { StoreError, Down } {
+        let made = std.sync.Shared.with_mutex(idle, { mut c => rows(server, mut c, "INSERT INTO accounts (name, doc) SELECT $1, $2 WHERE (SELECT count(*) FROM accounts) < $3::bigint ON CONFLICT DO NOTHING RETURNING name", [pg.Param.text(account.name), pg.Param.text(std.json.encode(account)), pg.Param.text(bigint(limit))])? })
+        if !made.is_empty() { return }
+        let there = std.sync.Shared.with_mutex(idle, { mut c => rows(server, mut c, "SELECT name FROM accounts WHERE name = $1", [pg.Param.text(account.name)])? })
+        if there.is_empty() { fail StoreError.Full }
+        fail StoreError.Taken
+    }
+
+    fn put(account: Account) fails { Down } {
+        let _ = std.sync.Shared.with_mutex(idle, { mut c => rows(server, mut c, "UPDATE accounts SET doc = $2 WHERE name = $1", [pg.Param.text(account.name), pg.Param.text(std.json.encode(account))])? })
+    }
+
+    fn apply(name: str, change: Change, now: i64) -> u64 fails { EditError, Down } {
+        std.sync.Shared.with_mutex(idle, { mut c =>
+            loop (tries: u64 = 0) {
+                if tries == 3 { fail Down { why: "the account kept changing while it was being saved" } }
+                let found = rows(server, mut c, "SELECT doc FROM accounts WHERE name = $1", [pg.Param.text(name)])?
+                let .Some(before) = one(found) else { fail EditError.Missing }
+                let account = decode_account(before)?
+                let id = account.blog.apply(change, now)?
+                let done = rows(server, mut c, "UPDATE accounts SET doc = $2 WHERE name = $1 AND doc = $3 RETURNING name", [pg.Param.text(name), pg.Param.text(std.json.encode(account)), pg.Param.text(before)])?
+                if !done.is_empty() { break id }
+                continue(tries + 1)
+            }
+        })
+    }
+
+    fn set_password(name: str, salt: Vec<u8>, hash: Vec<u8>) fails { Down } {
+        std.sync.Shared.with_mutex(idle, { mut c =>
+            let found = rows(server, mut c, "SELECT doc FROM accounts WHERE name = $1", [pg.Param.text(name)])?
+            if one(found) is .Some(doc) {
+                let account = decode_account(doc)?
+                account.salt = salt.clone()
+                account.hash = hash.clone()
+                let _ = rows(server, mut c, "UPDATE accounts SET doc = $2 WHERE name = $1", [pg.Param.text(name), pg.Param.text(std.json.encode(account))])?
+            }
+        })
+    }
+
+    fn remove(name: str) fails { Down } {
+        let _ = std.sync.Shared.with_mutex(idle, { mut c => rows(server, mut c, "DELETE FROM accounts WHERE name = $1", [pg.Param.text(name)])? })
+    }
+
+    fn add_image(name: str, file: str, limit: u64) fails { StoreError, Down } {
+        let params = [pg.Param.text(name), pg.Param.text(file)]
+        let made = std.sync.Shared.with_mutex(idle, { mut c => rows(server, mut c, "INSERT INTO images (owner, file) SELECT $1, $2 WHERE EXISTS (SELECT 1 FROM accounts WHERE name = $1) AND (SELECT count(*) FROM images WHERE owner = $1) < $3::bigint ON CONFLICT DO NOTHING RETURNING file", [pg.Param.text(name), pg.Param.text(file), pg.Param.text(bigint(limit))])? })
+        if !made.is_empty() { return }
+        let there = ask(server, idle, "SELECT file FROM images WHERE owner = $1 AND file = $2", params)?
+        if !there.is_empty() { return }
+        let writer = std.sync.Shared.with_mutex(idle, { mut c => rows(server, mut c, "SELECT name FROM accounts WHERE name = $1", [pg.Param.text(name)])? })
+        if !writer.is_empty() { fail StoreError.Full }
+    }
+
+    fn images(name: str) -> Vec<str> fails { Down } {
+        std.sync.Shared.with_mutex(idle, { mut c => rows(server, mut c, "SELECT file FROM images WHERE owner = $1 ORDER BY file", [pg.Param.text(name)])? })
+    }
+}
+
+/// Says goodbye on every pooled connection, then lets the pool go.
+fn close_all(move idle: std.sync.Shared<std.sync.Mutex<Vec<pg.Conn>>>) needs { std.sys.Net, std.sys.Poll } {
+    std.sync.Shared.release_mutex_with(move idle, { move conns =>
+        for conn in move conns { conn.close() }
+    })
+}

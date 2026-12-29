@@ -1,7 +1,7 @@
 namespace capillary
 
 /// Shown in the footer. Keep it the same as `version` in `package.blood`.
-pub const VERSION: str = "0.1.1"
+pub const VERSION: str = "0.1.2"
 
 fn esc(s: str) -> str { html.escape_text(s) }
 
@@ -48,8 +48,10 @@ fn nav(blog: Blog, base: str) -> str {
     out
 }
 
-fn public_page(blog: Blog, base: str, title: str, meta: str, main: str) -> str {
-    "${themed_head(title, false, blog.theme)}$meta<link rel=\"alternate\" type=\"application/rss+xml\" href=\"$base/feed.xml\"></head><body>${nav(blog, base)}<main>$main</main><footer><a href=\"$base/feed.xml\">RSS</a></footer></body></html>"
+/// `front` is the site's address, for a blog on its own subdomain to link back to, or "".
+fn public_page(blog: Blog, base: str, front: str, title: str, meta: str, main: str) -> str {
+    let back = if front.is_empty() { "" } else { " <a href=\"${esc(front)}/\">capillary home</a>" }
+    "${themed_head(title, false, blog.theme)}$meta<link rel=\"alternate\" type=\"application/rss+xml\" href=\"$base/feed.xml\"></head><body>${nav(blog, base)}<main>$main</main><footer><a href=\"$base/feed.xml\">RSS</a>$back</footer></body></html>"
 }
 
 /// Published posts (not pages), newest first.
@@ -63,7 +65,7 @@ fn published(blog: Blog) -> Vec<Live> {
 }
 
 /// A blog's home, or only its posts with `tag`.
-pub fn home_page(blog: Blog, base: str, tag: str) -> str {
+pub fn home_page(blog: Blog, base: str, front: str, tag: str) -> str {
     let posts = published(blog)
     let main: str = ""
     if tag.is_empty() {
@@ -80,16 +82,16 @@ pub fn home_page(blog: Blog, base: str, tag: str) -> str {
     }
     main.push("</ul>")
     if shown == 0 { main.push("<p class=\"empty\">No posts here yet.</p>") }
-    public_page(blog, base, blog.title, about(blog.title, blurb(blog.intro), "website"), main)
+    public_page(blog, base, front, blog.title, about(blog.title, blurb(blog.intro), "website"), main)
 }
 
-pub fn post_page(blog: Blog, base: str, live: Live) -> str {
+pub fn post_page(blog: Blog, base: str, front: str, live: Live) -> str {
     let main = "<article><h1>${esc(live.title)}</h1>"
     if !live.page { main.push("<p class=\"date\">${time_tag(live.published_at)}</p>") }
     main.push(markdown(live.body))
     main.push("</article>")
     if !live.tags.is_empty() && !live.page { main.push("<p>${tag_links(live.tags, home_link(base))}</p>") }
-    public_page(blog, base, live.title, about(live.title, blurb(live.body), "article"), main)
+    public_page(blog, base, front, live.title, about(live.title, blurb(live.body), "article"), main)
 }
 
 /// `site` is where uploaded images live; a feed reader needs their whole address.
@@ -130,7 +132,7 @@ fn contact_line(contact: str) -> str {
 }
 
 pub fn privacy_page(contact: str) -> str {
-    site_page("Privacy", "", "<h1>Privacy</h1><h2>What is stored</h2><p>Your blog name, a salted hash of your password, your posts and drafts, the images you upload, and your blog's settings. No email address is asked for.</p><h2>Cookies and tracking</h2><p>One cookie keeps you signed in, for up to 30 days. There are no analytics, advertising or tracking scripts.</p><h2>On your device</h2><p>The editor keeps a copy of unsaved writing in your browser until the server has it.</p><h2>Visitor addresses</h2><p>Network addresses are held in memory for a few minutes to limit repeated sign-in attempts. The network and proxy in front of this site may keep their own logs.</p><h2>Images in posts</h2><p>An uploaded image is public while a published post, page or home text uses it. Otherwise only you can see it, signed in. It stays stored until the blog is deleted. The editor removes a photo\'s location and camera details before sending it; animated GIFs are sent as they are. Linked images are loaded from wherever the writer linked them, so that host sees your visit.</p><h2>Leaving</h2><p>Under Account you can download everything you wrote and delete your blog, images included. Copies may remain in backups for a while.</p><h2>Questions</h2><p>${contact_line(contact)}</p>")
+    site_page("Privacy", "", "<h1>Privacy</h1><h2>What is stored</h2><p>Your blog name, a salted hash of your password, your posts and drafts, the images you upload, and your blog's settings. No email address is asked for.</p><h2>Cookies and tracking</h2><p>One cookie keeps you signed in, for up to 30 days. There are no analytics, advertising or tracking scripts.</p><h2>On your device</h2><p>The editor keeps a copy of unsaved writing in your browser until the server has it.</p><h2>Visitor addresses</h2><p>Network addresses are held in memory for a few minutes to limit repeated sign-in attempts. The network and proxy in front of this site may keep their own logs.</p><h2>Images in posts</h2><p>An uploaded image is public while a published post, page or home text uses it. Otherwise only you can see it, signed in. It stays stored until the blog is deleted. Images are kept in and served from Cloudflare R2, so Cloudflare sees your visit when one loads. The editor removes a photo\'s location and camera details before sending it; animated GIFs are sent as they are. Linked images are loaded from wherever the writer linked them, so that host sees your visit.</p><h2>Leaving</h2><p>Under Account you can download everything you wrote and delete your blog, images included. Copies may remain in backups for a while.</p><h2>Questions</h2><p>${contact_line(contact)}</p>")
 }
 
 pub fn terms_page(contact: str) -> str {
@@ -158,9 +160,9 @@ pub fn missing_page() -> str {
 }
 
 /// For an address that leads nowhere within a blog, keeping the blog's own header.
-pub fn missing_in_blog(blog: Blog, base: str) -> str {
+pub fn missing_in_blog(blog: Blog, base: str, front: str) -> str {
     let home = home_link(base)
-    public_page(blog, base, "Page not found", "", "<h1>Page not found</h1><p>There is nothing at this address.</p><p><a href=\"$home\">Back to the blog</a></p>")
+    public_page(blog, base, front, "Page not found", "", "<h1>Page not found</h1><p>There is nothing at this address.</p><p><a href=\"$home\">Back to the blog</a></p>")
 }
 
 /// What the app does, as the landing page tells it. Keep each line true.
