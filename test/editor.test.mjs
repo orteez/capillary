@@ -212,3 +212,20 @@ test('continuing names the series after the post, saves it, and opens the next p
   assert.equal(server.draft.series, 'Walk')
   assert.equal(editor.went(), '/write/2')
 })
+
+test('a save refused for being too frequent is tried again, not dropped', async t => {
+  const server = fakeServer()
+  const save = server.fetch
+  let refused = false
+  server.fetch = async (path, options) => {
+    if (refused) return save(path, options)
+    refused = true
+    return { status: 429, ok: false, json: async () => ({ error: 'wait' }) }
+  }
+  const editor = await open(t, server)
+  await editor.type('two')
+  await editor.wait(900)
+  assert.equal(server.saves, 0)
+  await editor.wait(2000)
+  assert.equal(server.draft.body, 'two')
+})

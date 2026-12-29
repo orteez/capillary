@@ -114,7 +114,7 @@ function save() {
         again = dirty
         return !dirty
       }
-      if (res.status >= 500 || (res.ok && reply.rev === undefined)) return retry()
+      if (res.status === 429 || res.status >= 500 || (res.ok && reply.rev === undefined)) return retry()
       if (!res.ok) {
         say('Not saved')
         notice(reply.error ?? 'The server did not accept the save.')

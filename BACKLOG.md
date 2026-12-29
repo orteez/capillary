@@ -4,7 +4,6 @@ Worked through in order, one pull request each. The reasons are in [REVIEW.md](R
 measurements in [PERFORMANCE.md](PERFORMANCE.md), and what counts as success in
 [docs/goals.md](docs/goals.md).
 
-- [ ] Limits against abuse of open sign-up (uploads, saves, Discover listing)
 - [ ] Requests handled more than one at a time, or two copies behind the proxy
 - [ ] A security review, and its fixes
 - [ ] Compression, and asset addresses the phone can keep
@@ -29,6 +28,7 @@ measurements in [PERFORMANCE.md](PERFORMANCE.md), and what counts as success in
 - [x] Reader pages and Discover read only the posts they show
 - [x] Series: posts in order, with previous and next, and "continue in a new part"
 - [x] A way back in after a forgotten password (a recovery code)
+- [x] Limits against abuse of open sign-up (saves, uploads, Discover listing)
 
 ## Needs a person
 
