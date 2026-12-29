@@ -369,7 +369,7 @@ fn change_draft(site: Site, name: str, id: u64, change: Change) -> http.Response
         EditError.Stale => (409, "This post was changed somewhere else.")
         EditError.BadSlug => (422, "The address can use a-z, 0-9 and dashes.")
         EditError.SlugTaken => (422, "Another post already has that address.")
-        EditError.TooBig => (413, "This post is too long.")
+        EditError.TooBig => (413, "This post is too long, or your blog is full.")
         Down { why } => {
             std.sys.Stdio.eprintln("capillary: save for $name: $why")
             (503, "The server couldn't save just now.")
