@@ -19,6 +19,8 @@ pub struct Site {
     pub assets: str
     /// How to reach whoever runs the site, shown on the privacy and terms pages.
     pub contact: str
+    /// Images are kept in the data folder rather than in R2.
+    pub local_images: bool
 }
 
 /// The host part of `base_url`, port included.
@@ -488,7 +490,7 @@ fn answer(config: Site, attempts: std.sync.Shared<std.sync.Mutex<Vec<Attempt>>>,
     }
     if route == FEED || route == POST { return not_found() }
     if route == DISCOVER { return page_response(200, discover_page(config, Store.directory()?, query(req, "q"), query(req, "tag"))) }
-    if route == PRIVACY { return page_response(200, privacy_page(config.contact)) }
+    if route == PRIVACY { return page_response(200, privacy_page(config.contact, config.local_images)) }
     if route == TERMS { return page_response(200, terms_page(config.contact)) }
     if route == ROBOTS { return http.Response.text(200, ROBOTS_TXT.clone()) }
     // Caddy asks before getting a certificate for a subdomain.
