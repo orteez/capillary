@@ -1,7 +1,7 @@
 namespace capillary
 
 /// Shown in the footer. Keep it the same as `version` in `package.blood`.
-pub const VERSION: str = "0.1.11"
+pub const VERSION: str = "0.1.12"
 
 fn esc(s: str) -> str { html.escape_text(s) }
 
@@ -260,6 +260,8 @@ pub fn list_page(account: Account, address: str, others: Vec<Account>) -> str {
     let blog = account.blog.clone()
     let links = "<a href=\"/discover\">Discover</a><a href=\"${esc(address)}\">View blog</a>"
     let out = "${head("Write", true)}</head><body class=\"plain\">${site_header(links)}<main><div class=\"row\"><div><h1>${esc(blog.title)}</h1><p class=\"hint\">${esc(address)}</p></div><form method=\"post\" action=\"/write/new\"><button class=\"primary\">New post</button></form></div>"
+    let used = blog.size() * 100 / MAX_BLOG
+    if used >= 80 { out.push("<p class=\"problem\" role=\"status\">Your blog is $used% full. Delete or shorten posts to keep writing.</p>") }
     let posts = blog.posts.clone()
     posts.sort_by({ a, b => b.updated_at.cmp(a.updated_at) })
     let drafts: str = ""

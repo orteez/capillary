@@ -51,6 +51,17 @@ priv fn applied(mut blog: Blog, change: Change) -> bool {
     }
 }
 
+test "the posts list warns when the blog is nearly full" {
+    let account = Account.new("ada", "correct horse", std.slice.to_vec(std.bytes.of_str("0123456789abcdef")), 1)
+    assert !list_page(account, "https://blog.example/@ada", []).contains("% full")
+    let big = "x".repeat(MAX_BODY)
+    for i in 0..61 {
+        assert applied(mut account.blog, .Create)
+        assert applied(mut account.blog, .Save { id: i + 1, rev: 1, title: "t", body: big.clone(), slug: "", page: false, tags: [] })
+    }
+    assert list_page(account, "https://blog.example/@ada", []).contains("Your blog is 81% full")
+}
+
 test "a blog stops growing at its limit, and can still shrink" {
     let blog = Blog.empty("t")
     let big = "x".repeat(MAX_BODY)

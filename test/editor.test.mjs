@@ -67,6 +67,7 @@ async function open(t, server, phone = new Map(), { full = false } = {}) {
   await settle()
   return {
     status: () => $('status').textContent,
+    notice: () => $('banner').textContent,
     conflict: () => !$('banner').hidden && $('banner').textContent.includes('changed somewhere else'),
     value: id => $(id).value,
     async type(text, id = 'body') { $(id).value = text; $(id).fire('input'); await settle() },
@@ -174,4 +175,22 @@ test("the phone isn't said to hold writing it couldn't store", async t => {
   let asked = false
   await editor.emit('beforeunload', { preventDefault: () => { asked = true } })
   assert.equal(asked, true)
+})
+
+test('a long post warns, and past the limit is kept on the phone and not sent', async t => {
+  const server = fakeServer(), phone = new Map()
+  const editor = await open(t, server, phone)
+  await editor.type('word '.repeat(32_000))
+  await editor.wait(900)
+  assert.equal(editor.status(), 'Saved · 80% full')
+  await editor.type('word '.repeat(41_000))
+  await editor.wait(900)
+  assert.equal(editor.status(), 'Not saved · 102% full')
+  assert.match(editor.notice(), /cut about 1000 words/)
+  assert.equal(server.saves, 1)
+  assert.equal(phone.size, 1)
+  await editor.type('short again')
+  await editor.wait(900)
+  assert.equal(editor.status(), 'Saved')
+  assert.equal(server.saves, 2)
 })
