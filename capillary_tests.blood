@@ -521,6 +521,26 @@ test "one blog can't fill the latest posts, but a search finds them all" {
     }
 }
 
+test "Markdown can't run code or break out of its element" {
+    for source in ["[a](javascript:alert(1))", "[a](JaVaScRiPt:alert(1))", "<javascript:alert(1)>", "[a](java&#115;cript:alert(1))", "[a](&#x6A;avascript:alert(1))", "[a]( \tjavascript:alert(1))", "[a]: javascript:alert(1)\n\n[a]", "![a](javascript:alert(1))", "[a](vbscript:x)", "[a](data:text/html,x)", "<script>x</script>", "<img src=x onerror=alert(1)>", "[a](https://b\"onmouseover=\"x)", "```\"><script>\ncode\n```", "| <script> |\n|---|\n| x |"] {
+        let out = std.text.lower(markdown(source))
+        assert !out.contains("<script") && !out.contains("<img src=x") && !out.contains("\"onmouseover")
+        assert !out.contains("=\"javascript:") && !out.contains("=\"vbscript:") && !out.contains("=\"data:text")
+    }
+}
+
+test "a feed carries only the newest posts" {
+    let blog = Blog.empty("t")
+    for i in 0..25 {
+        let id = blog.apply(.Create, 1)?
+        blog.apply(.Save { id, rev: 1, title: "Post $id", body: "b", slug: "p$id", page: false, tags: [], series: "" }, 2)?
+        blog.apply(.Publish { id }, 100 + i.to_i64())?
+    }
+    let out = feed(blog, "https://b.example", "https://b.example")
+    assert out.split("<item>").len() == 21
+    assert out.contains("/p25<") && out.contains("/p6<") && !out.contains("/p5<")
+}
+
 const GIF: str = "GIF89a-not-really-a-picture"
 
 test "a writer adds an image, readers see it, and it goes when the blog does" {

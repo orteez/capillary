@@ -206,7 +206,10 @@ pub layer Store.Postgres(move config: pg.Config): Store needs { std.sys.Net, std
             let posts = match bodies {
                 .Titles => rows(server, mut c, "SELECT card FROM posts WHERE owner = $1 AND card IS NOT NULL ORDER BY id", [pg.Param.text(name)])?
                 .One(slug) => rows(server, mut c, "SELECT CASE WHEN live_slug = $2 THEN doc ELSE card END FROM posts WHERE owner = $1 AND card IS NOT NULL ORDER BY id", [pg.Param.text(name), pg.Param.text(slug)])?
-                .All => rows(server, mut c, "SELECT doc FROM posts WHERE owner = $1 AND live_slug IS NOT NULL ORDER BY id", [pg.Param.text(name)])?
+                // The order here is `published`'s, so both pick the same posts.
+                .Newest => rows(server, mut c, "SELECT CASE WHEN id IN (SELECT id FROM posts WHERE owner = $1 AND card IS NOT NULL AND card::json #>> '{live,page}' = 'false' ORDER BY (card::json #>> '{live,published_at}')::bigint DESC, live_slug COLLATE \"C\" LIMIT $2::bigint) THEN doc ELSE card END FROM posts WHERE owner = $1 AND card IS NOT NULL ORDER BY id", [pg.Param.text(name), pg.Param.text(bigint(FEED_POSTS))])?
+                // The plain search first, so that only posts that might use it are parsed.
+                .Mentioning(text) => rows(server, mut c, "SELECT doc FROM posts WHERE owner = $1 AND CASE WHEN position($2 in doc) > 0 THEN position($2 in coalesce(post_json(doc) #>> '{live,body}', '')) > 0 ELSE false END", [pg.Param.text(name), pg.Param.text(text)])?
             }
             for doc in posts { account.blog.posts.push(decode_post(doc)?) }
             .Some(move account)

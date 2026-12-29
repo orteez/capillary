@@ -312,7 +312,7 @@ fn path_id(req: http.Request) -> u64 {
 /// A reader's page from one blog: its home (all posts, or those with `tag`), its feed, or
 /// the post at `slug`.
 fn blog_page(site: Site, name: str, route: u32, slug: str, tag: str, series: str) -> http.Response needs { Store } fails { Down } {
-    let bodies = if route == HOME { Bodies.Titles } else if route == FEED { Bodies.All } else { Bodies.One(slug.clone()) }
+    let bodies = if route == HOME { Bodies.Titles } else if route == FEED { Bodies.Newest } else { Bodies.One(slug.clone()) }
     let .Some(account) = open_reader(name, bodies)? else { return not_found() }
     let base = if site.subdomains { "" } else { "/@${account.name}" }
     let blog = account.blog.clone()
@@ -336,9 +336,10 @@ fn blog_page(site: Site, name: str, route: u32, slug: str, tag: str, series: str
 /// here.
 fn picture(name: str, file: str, viewer: str) -> http.Response needs { Store, Blobs } fails { Down } {
     if !is_image_name(file) { return not_found() }
-    let .Some(account) = open_reader(name, .All)? else { return not_found() }
-    if !is_published_image(account.blog, file) && viewer != name { return not_found() }
+    // The list of images first: it is cheap, and turns away made-up names.
     if !Store.images(name)?.contains(file) { return not_found() }
+    let .Some(account) = open_reader(name, .Mentioning(file.clone()))? else { return not_found() }
+    if !is_published_image(account.blog, file) && viewer != name { return not_found() }
     // Asked again every time, so an image taken down stops being handed out.
     if Blobs.read("$name/$file")? is .Some(bytes) {
         return http.Response.bytes(200, bytes.clone()).with_content_type(image_type(file)).with_header("Cache-Control", "private, no-store").with_header("X-Content-Type-Options", "nosniff")

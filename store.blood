@@ -12,7 +12,10 @@ pub struct Down { pub why: str }
 pub enum Bodies {
     Titles
     One(str)
-    All
+    /// The newest `FEED_POSTS` posts.
+    Newest
+    /// The posts whose published text mentions this.
+    Mentioning(str)
 }
 
 /// Every writer's account and blog, and which images each has added. Each account is kept

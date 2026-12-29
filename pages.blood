@@ -1,7 +1,7 @@
 namespace capillary
 
 /// Shown in the footer. Keep it the same as `version` in `package.blood`.
-pub const VERSION: str = "0.1.19"
+pub const VERSION: str = "0.1.20"
 
 fn esc(s: str) -> str { html.escape_text(s) }
 
@@ -60,7 +60,7 @@ fn published(blog: Blog) -> Vec<Live> {
     for p in blog.posts {
         if p.live is .Some(live) && !live.page { out.push(live.clone()) }
     }
-    out.sort_by({ a, b => b.published_at.cmp(a.published_at) })
+    out.sort_by({ a, b => if a.published_at == b.published_at { a.slug.cmp(b.slug) } else { b.published_at.cmp(a.published_at) } })
     out
 }
 
@@ -128,10 +128,16 @@ pub fn post_page(blog: Blog, base: str, front: str, live: Live) -> str {
     public_page(blog, base, front, live.title, about(live.title, blurb(live.body), "article"), main)
 }
 
+/// How many posts a feed carries. Anyone can ask for one, as often as they like.
+pub const FEED_POSTS: u64 = 20
+
 /// `site` is where uploaded images live; a feed reader needs their whole address.
 pub fn feed(blog: Blog, home: str, site: str) -> str {
     let out = "<?xml version=\"1.0\" encoding=\"utf-8\"?><rss version=\"2.0\"><channel><title>${esc(blog.title)}</title><link>${esc(home)}/</link><description>${esc(blog.title)}</description>"
-    for p in published(blog) {
+    let posts = published(blog)
+    for i in 0..posts.len() {
+        if i >= FEED_POSTS { break }
+        let p = posts[i].clone()
         let when = http.format_date(std.time.Timestamp { ns: p.published_at * 1_000_000_000 })
         let url = "${esc(home)}/${p.slug}"
         out.push("<item><title>${esc(p.title)}</title><link>$url</link><guid>${esc(home)}/${if p.born.is_empty() { p.slug.clone() } else { p.born.clone() }}</guid><pubDate>$when</pubDate><description>${esc(markdown(p.body).replace("src=\"/media/", "src=\"$site/media/"))}</description></item>")

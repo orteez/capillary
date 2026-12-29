@@ -1,5 +1,6 @@
 // Every Store operation, through the running app. `test/postgres.sh` starts it.
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 
 const [base, pass] = process.argv.slice(2)
 const GIF = 'GIF89a\x01\x00\x01\x00\x00\x00\x00;'
@@ -23,6 +24,8 @@ async function expect(status, path, options) {
 
 const signIn = async (name, password, status = 303) => (await expect(status, '/login', { form: { name, password } })).cookie
 
+// Named by its content, so both passes know its address.
+let image = `/media/ada/${createHash('sha256').update(GIF).digest('hex').slice(0, 32)}.gif`
 if (pass === 'first') {
   const owner = await signIn('owner', 'check-password')
   const joined = await expect(200, '/signup', { form: { name: 'ada', password: 'first-password', listed: '1' } })
@@ -50,13 +53,20 @@ if (pass === 'first') {
   await expect(200, '/api/posts/2/publish', { cookie: ada, as, json: {} })
   assert.match((await expect(200, '/discover')).text, /Walk/)
 
-  const image = JSON.parse((await expect(200, '/api/images', { cookie: ada, as, raw: GIF })).text).url
+  image = JSON.parse((await expect(200, '/api/images', { cookie: ada, as, raw: GIF })).text).url
   await expect(200, '/api/images', { cookie: ada, as, raw: GIF })
   const file = image.split('/').at(-1)
   assert.match((await expect(200, '/write/images', { cookie: ada })).text, /1 of 200/)
   await expect(303, '/write/images/delete', { cookie: ada, form: { file } })
   assert.match((await expect(200, '/write/images', { cookie: ada })).text, /0 of 200/)
   await expect(200, '/api/images', { cookie: ada, as, raw: GIF })
+  // Signed out, an image is served only once a published post shows it.
+  await expect(404, image)
+  await expect(303, '/write/new', { cookie: ada, method: 'POST' })
+  await expect(200, '/api/posts/3', { cookie: ada, as, json: { rev: 1, title: 'Picture', body: `![a \u0000 photo](${image})`, slug: 'picture', page: false, tags: [] } })
+  await expect(404, image)
+  await expect(200, '/api/posts/3/publish', { cookie: ada, as, json: {} })
+  await expect(200, image)
 
   await expect(303, '/write/account/password', { cookie: ada, form: { current: 'first-password', password: 'second-password' } })
   await signIn('ada', 'first-password', 401)
@@ -84,6 +94,9 @@ if (pass === 'first') {
   assert.equal((await expect(302, '/@ada/about')).location, '/@ada/about-me')
   const feed = (await expect(200, '/@ada/feed.xml')).text
   assert.match(feed, /quoted/)
+  assert.match(feed, /Picture/)
+  // Still allowed. The file itself went with the first container.
+  assert.notEqual((await send(image)).status, 404)
   assert.doesNotMatch(feed, /pagetext/)
   assert.match((await expect(200, '/write/images', { cookie: ada })).text, /1 of 200/)
   assert.match((await expect(200, '/write/account/export', { cookie: ada })).text, /walking/)
