@@ -7,7 +7,6 @@ measurements in [PERFORMANCE.md](PERFORMANCE.md), and what counts as success in
 - [ ] Requests handled more than one at a time, or two copies behind the proxy. Put off: the
       library's threaded server can't be given the database, and several processes would multiply
       the sign-in limits, for waits of tens of milliseconds today
-- [ ] Show the address after publishing; bring the photo button into view; describe images
 - [ ] Backups copied off the machine (needs a destination)
 - [ ] Addresses for titles in other alphabets
 - [ ] Images in R2 not downloaded again on every view
@@ -32,6 +31,7 @@ measurements in [PERFORMANCE.md](PERFORMANCE.md), and what counts as success in
 - [x] A deleted blog's name stays reserved
 - [x] Compression, and files the phone can keep
 - [x] Open the editor offline, and mark unsent writing (starting a new post still needs a connection)
+- [x] Show the address after publishing; bring the photo button into view; describe images
 
 ## Needs a person
 

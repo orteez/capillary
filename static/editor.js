@@ -432,9 +432,20 @@ async function act(what, done) {
 }
 const settled = text => reply => { rev = reply.rev; flags = reply; remember(reply); slug.value = reply.slug; tags.value = reply.tags.join(', '); series.value = reply.series; count(); say(text); actions() }
 
+// Where readers will find it, which is the thing to send them.
+function announce(url) {
+  notice(`Readers can see it at ${url}`,
+    ['View', () => location.assign(url)],
+    ['Copy link', async () => {
+      try { await navigator.clipboard.writeText(url); say('Link copied') } catch { say('Press and hold the address to copy it') }
+    }],
+    ['OK', hideNotice])
+}
+
 $('publish').onclick = () => {
   if (!title.value.trim()) { notice('Add a title before publishing.'); title.focus(); return }
-  act('publish', settled('Published'))
+  const done = settled('Published')
+  act('publish', reply => { done(reply); announce(reply.live_url) })
 }
 $('unpublish').onclick = () => act('unpublish', settled('Unpublished'))
 
@@ -523,6 +534,12 @@ menu.addEventListener('mousedown', e => e.preventDefault())
 body.addEventListener('input', updateMenu)
 body.addEventListener('blur', closeMenu)
 document.addEventListener('selectionchange', () => { if (slash) updateMenu() })
+
+// Says what the brackets of an image are for, while the caret is between them.
+const hint = () => { $('describe').hidden = !(document.activeElement === body && md.inDescription(body.value, body.selectionStart)) }
+body.addEventListener('input', hint)
+body.addEventListener('blur', hint)
+document.addEventListener('selectionchange', hint)
 body.addEventListener('keydown', e => {
   if (!slash || e.isComposing) return
   const step = { ArrowDown: 1, ArrowUp: -1 }[e.key]

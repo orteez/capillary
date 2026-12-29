@@ -110,6 +110,10 @@ test('choosing an item replaces what was typed and places the caret', () => {
 })
 
 test('a photo gets its own paragraph, and the menu item leaves only the picker to open', () => {
-  assert.equal(run(md.photo, 'one|', '/media/a/b.jpg'), 'one\n\n![](/media/a/b.jpg)|')
+  assert.equal(run(md.photo, 'one|', '/media/a/b.jpg'), 'one\n\n![|](/media/a/b.jpg)')
+  assert.equal(md.inDescription('![](/x.jpg)', 2), true)
+  assert.equal(md.inDescription('a ![a heron](/x.jpg) b', 8), true)
+  assert.equal(md.inDescription('![a heron](/x.jpg) b', 19), false)
+  assert.equal(md.inDescription('[a link](/x)', 3), false)
   assert.equal(run(pick('Photo'), '/photo|'), '|')
 })
