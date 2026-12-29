@@ -4,8 +4,9 @@ Worked through in order, one pull request each. The reasons are in [REVIEW.md](R
 measurements in [PERFORMANCE.md](PERFORMANCE.md), and what counts as success in
 [docs/goals.md](docs/goals.md).
 
-- [ ] Requests handled more than one at a time, or two copies behind the proxy
-- [ ] A security review, and its fixes
+- [ ] Requests handled more than one at a time, or two copies behind the proxy. Put off: the
+      library's threaded server can't be given the database, and several processes would multiply
+      the sign-in limits, for waits of tens of milliseconds today
 - [ ] Compression, and asset addresses the phone can keep
 - [ ] Open the editor offline, and list unsent writing
 - [ ] Show the address after publishing; bring the photo button into view; describe images
@@ -29,9 +30,11 @@ measurements in [PERFORMANCE.md](PERFORMANCE.md), and what counts as success in
 - [x] Series: posts in order, with previous and next, and "continue in a new part"
 - [x] A way back in after a forgotten password (a recovery code)
 - [x] Limits against abuse of open sign-up (saves, uploads, Discover listing)
+- [x] A security review, and its fixes ([docs/security-review.md](docs/security-review.md))
 
 ## Needs a person
 
+- Say whether a deleted blog's name should stay reserved.
 - Try the editor on a real phone: type, go offline, type more, reconnect, add a photo.
 - Say where the public site will run and under what domain; a tailnet address can't be public.
 - Say who readers and writers report problems to (`CAPILLARY_CONTACT`).
