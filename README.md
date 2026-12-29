@@ -72,6 +72,11 @@ into Postgres and R2 and records that it has done so. The files are left as they
 
 The build runs the Blood tests and fails if they do.
 
+## Versions
+
+The footer shows the version. Every pull request raises it by 0.0.1, in both `package.blood` and
+`VERSION` in `pages.blood`; CI checks this.
+
 ## Check
 
 ```sh
