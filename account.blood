@@ -10,11 +10,13 @@ pub struct Account {
     /// Set by the owner. The blog stops being served and the writer is signed out.
     pub suspended: bool
     pub blog: Blog
+    /// A hash of the code that lets the writer set a new password, or empty without one.
+    pub recovery: Vec<u8> = []
 }
 
 /// Names that would be mistaken for part of the site.
-const RESERVED: [str; 68] = [
-    "www", "api", "write", "admin", "login", "signup", "static", "mail", "app", "root",
+const RESERVED: [str; 69] = [
+    "www", "api", "recover", "write", "admin", "login", "signup", "static", "mail", "app", "root",
     "support", "help", "internal", "smtp", "ftp", "ns", "discover", "about", "abuse",
     "account", "accounts", "administrator", "assets", "auth", "billing", "blog", "blogs",
     "blood", "capillary", "cdn", "contact", "dashboard", "dev", "docs", "email", "feed",
@@ -49,5 +51,33 @@ pub fn Account.accepts(account: Account, password: str) -> bool {
 
 pub fn Account.new(name: str, password: str, salt: Vec<u8>, created: i64) -> Account {
     let hash = hash_password(password, salt.clone())
-    Account { name: name.clone(), salt: salt.clone(), hash, created, suspended: false, blog: Blog.empty(name) }
+    Account { name: name.clone(), salt: salt.clone(), hash, created, suspended: false, blog: Blog.empty(name), recovery: [] }
+}
+
+/// Letters and digits that can't be mistaken for each other when copied by hand.
+const CODE_LETTERS: str = "abcdefghjkmnpqrstuvwxyz23456789x"
+const CODE_LENGTH: u64 = 20
+
+/// A new recovery code from random bytes, in groups of four. One byte for each letter.
+pub fn recovery_code(random: Vec<u8>) -> str {
+    let out: str = ""
+    for i in 0..random.len() {
+        if i >= CODE_LENGTH { break }
+        if i > 0 && i % 4 == 0 { out.push("-") }
+        let at = (random[i] % 32).to_u64()
+        out.push(CODE_LETTERS[at..at + 1])
+    }
+    out
+}
+
+/// What is kept of a code. Capitals, spaces and dashes don't matter.
+pub fn recovery_hash(name: str, code: str) -> Vec<u8> {
+    let plain = std.text.lower(code).replace("-", "").replace(" ", "")
+    hash_password(plain, std.bytes.of_str("recovery:$name"))
+}
+
+pub fn Account.recovers(account: Account, code: str) -> bool {
+    if account.recovery.is_empty() { return false }
+    let given = recovery_hash(account.name, code)
+    !given.is_empty() && std.crypto.ct_eq(given, account.recovery)
 }

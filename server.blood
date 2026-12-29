@@ -81,29 +81,32 @@ const DISCOVER: u32 = 12
 const PRIVACY: u32 = 13
 const TERMS: u32 = 14
 const ROBOTS: u32 = 15
+const RECOVER_FORM: u32 = 16
+const RECOVER: u32 = 17
 // Routes from here need a session.
-const LIST: u32 = 16
-const NEW: u32 = 17
-const EDIT: u32 = 18
-const SETTINGS: u32 = 19
-const LOGOUT: u32 = 20
-const SUSPEND: u32 = 21
-const ACCOUNT: u32 = 22
-const EXPORT: u32 = 23
-const PASSWORD: u32 = 24
-const CLOSE: u32 = 25
-const IMAGES: u32 = 26
-const DROP_IMAGE: u32 = 27
+const LIST: u32 = 18
+const NEW: u32 = 19
+const EDIT: u32 = 20
+const SETTINGS: u32 = 21
+const LOGOUT: u32 = 22
+const SUSPEND: u32 = 23
+const ACCOUNT: u32 = 24
+const EXPORT: u32 = 25
+const PASSWORD: u32 = 26
+const CLOSE: u32 = 27
+const IMAGES: u32 = 28
+const DROP_IMAGE: u32 = 29
+const NEW_CODE: u32 = 30
 // And from here are the editor's JSON API.
-const SAVE: u32 = 28
-const PUBLISH: u32 = 29
-const UNPUBLISH: u32 = 30
-const DELETE: u32 = 31
-const PREVIEW: u32 = 32
-const UPLOAD: u32 = 33
+const SAVE: u32 = 31
+const PUBLISH: u32 = 32
+const UNPUBLISH: u32 = 33
+const DELETE: u32 = 34
+const PREVIEW: u32 = 35
+const UPLOAD: u32 = 36
 // Public, like the pages that show it.
-const MEDIA: u32 = 34
-const CONTINUE: u32 = 35
+const MEDIA: u32 = 37
+const CONTINUE: u32 = 38
 
 fn new_attempts() -> std.sync.Shared<std.sync.Mutex<Vec<Attempt>>> {
     std.sync.Shared.new_mutex<Vec<Attempt>>([])
@@ -257,9 +260,25 @@ fn session_cookie(site: Site, value: str, max_age: u64) -> str {
     http.Cookie.format(COOKIE, value, options) ?? ""
 }
 
-fn sign_in(site: Site, account: Account, to: str) -> http.Response needs { std.sys.Clock } {
+/// The cookie that signs `account` in.
+fn signed_in_cookie(site: Site, account: Account) -> str needs { std.sys.Clock } {
     let token = http.Cookie.sign(site.key, "${account.name} ${now_secs() + SESSION_SECS} ${fingerprint(account)}")
-    redirect(to).with_header("Set-Cookie", session_cookie(site, token, SESSION_SECS.to_u64()))
+    session_cookie(site, token, SESSION_SECS.to_u64())
+}
+
+fn sign_in(site: Site, account: Account, to: str) -> http.Response needs { std.sys.Clock } {
+    redirect(to).with_header("Set-Cookie", signed_in_cookie(site, account))
+}
+
+/// Gives `name` a new recovery code, replacing any old one, and returns it. Only its hash
+/// is kept, so this is the one time it can be shown.
+fn new_code(name: str) -> Option<str> needs { Store, std.sys.Random } fails { Down } {
+    let random = std.sys.Random.bytes(20) catch { _ => return .None }
+    let code = recovery_code(random)
+    let hash = recovery_hash(name, code)
+    if hash.is_empty() { return .None }
+    Store.set_recovery(name, hash)?
+    .Some(code)
 }
 
 /// Browsers name the page that sent a form or request; it must be this host.
@@ -444,6 +463,17 @@ fn preview(req: http.Request) -> http.Response {
 
 fn example_address(site: Site) -> str { site.address("yourname") }
 
+/// A new password, for someone who has the recovery code. The code is used up.
+fn recover(site: Site, account: Account, password: str) -> http.Response needs { Store, std.sys.Clock, std.sys.Random } fails { Down } {
+    let next = account.clone()
+    next.salt = std.sys.Random.bytes(16) catch { _ => return http.Response.status(500) }
+    next.hash = hash_password(password, next.salt.clone())
+    if next.hash.is_empty() { return http.Response.status(500) }
+    Store.set_password(next.name, next.salt.clone(), next.hash.clone())?
+    let .Some(code) = new_code(next.name)? else { return http.Response.status(500) }
+    private_page(code_page(next.name, code)).with_header("Set-Cookie", signed_in_cookie(site, next))
+}
+
 fn signup(site: Site, req: http.Request) -> http.Response needs { Store, std.sys.Clock, std.sys.Random } fails { Down } {
     let form = http.Form.parse(body_text(req))
     let name = std.text.ascii_lower_str(field(form, "name").trim())
@@ -476,10 +506,12 @@ fn signup(site: Site, req: http.Request) -> http.Response needs { Store, std.sys
     if status != 200 {
         return page_response(status, signup_page("That blog couldn't be created.", name, example, invite))
     }
-    sign_in(site, account, "/write")
+    // The blog exists whether or not this works; the Account page can make a code later.
+    let .Some(code) = new_code(account.name)? else { return sign_in(site, account, "/write") }
+    private_page(code_page(account.name, code)).with_header("Set-Cookie", signed_in_cookie(site, account))
 }
 
-const ROBOTS_TXT: str = "User-agent: *\nDisallow: /write\nDisallow: /api/\nDisallow: /login\nDisallow: /signup\n"
+const ROBOTS_TXT: str = "User-agent: *\nDisallow: /write\nDisallow: /api/\nDisallow: /login\nDisallow: /recover\nDisallow: /signup\n"
 
 /// A change of password, or closing the account. Both ask for the current password again.
 fn change_account(site: Site, account: Account, req: http.Request, closing: bool) -> http.Response needs { Store, Blobs, std.sys.Clock, std.sys.Random } fails { Down } {
@@ -564,6 +596,37 @@ fn answer(config: Site, attempts: std.sync.Shared<std.sync.Mutex<Vec<Attempt>>>,
         }
         return signup(config, req)?
     }
+    if route == RECOVER_FORM { return private_page(recover_page("", "")) }
+    if route == RECOVER {
+        let form = http.Form.parse(body_text(req))
+        let name = std.text.ascii_lower_str(field(form, "name").trim())
+        let password = field(form, "password")
+        let now = now_secs()
+        let from = "recover-from ${visitor(config, req)}"
+        let who = "recover $name"
+        if config.trust_proxy && !std.sync.Shared.with_mutex(attempts, { mut a => allow(mut a, from, MAX_ADDRESS_FAILURES, now) }) {
+            return page_response(429, recover_page("Too many tries. Wait ten minutes.", name))
+        }
+        if password.len() < 8 || password.len() > 200 {
+            return page_response(422, recover_page("Use a password of at least 8 characters.", name))
+        }
+        // The owner's password comes from the server's settings, so it has no code.
+        if is_name(name) && name != config.owner {
+            if !std.sync.Shared.with_mutex(attempts, { mut a => allow(mut a, who, MAX_FAILURES, now) }) {
+                return page_response(429, recover_page("Too many tries. Wait ten minutes.", name))
+            }
+            let code = field(form, "code")
+            if code.len() <= 100 && open_account(name)? is .Some(account) && account.recovers(code) {
+                std.sync.Shared.with_mutex(attempts, { mut a =>
+                    forgive(mut a, who)
+                    forgive(mut a, "login ${visitor(config, req)} $name")
+                    refund(mut a, from)
+                })
+                return recover(config, account, password)?
+            }
+        }
+        return page_response(401, recover_page("That name or code isn't right.", name))
+    }
     if route == LOGIN {
         let form = http.Form.parse(body_text(req))
         let name = std.text.ascii_lower_str(field(form, "name").trim())
@@ -611,7 +674,8 @@ fn answer(config: Site, attempts: std.sync.Shared<std.sync.Mutex<Vec<Attempt>>>,
                 if other != name && Store.find(other)? is .Some(a) { others.push(a.clone()) }
             }
         }
-        return private_page(list_page(account, config.address(name), others))
+        let unrecoverable = name != config.owner && account.recovery.is_empty()
+        return private_page(list_page(account, config.address(name), others, unrecoverable))
     }
     if route == EDIT {
         let id = path_id(req)
@@ -667,6 +731,20 @@ fn answer(config: Site, attempts: std.sync.Shared<std.sync.Mutex<Vec<Attempt>>>,
             .with_header("Content-Disposition", "attachment; filename=\"$name.json\"")
             .with_header("Cache-Control", "no-store")
     }
+    if route == NEW_CODE {
+        if name == config.owner { return http.Response.status(403) }
+        let who = "account $name"
+        let now = now_secs()
+        if !std.sync.Shared.with_mutex(attempts, { mut a => allow(mut a, who, MAX_FAILURES, now) }) {
+            return page_response(429, account_page(name, false, "Too many tries. Wait ten minutes.", false))
+        }
+        let current = field(http.Form.parse(body_text(req)), "current")
+        if current.len() > 200 || !account.accepts(current) {
+            return page_response(403, account_page(name, false, "That current password isn't right.", false))
+        }
+        let .Some(code) = new_code(name)? else { return http.Response.status(500) }
+        return private_page(code_page(name, code))
+    }
     if route == PASSWORD || route == CLOSE {
         if name == config.owner { return http.Response.status(403) }
         let who = "account $name"
@@ -701,6 +779,9 @@ pub layer App(move site: Site): http.App needs { Store, Blobs, std.sys.Clock, st
         b.add(.Get, "/@{blog}/{slug}", BLOG_POST)?
         b.add(.Get, "/login", LOGIN_FORM)?
         b.add(.Post, "/login", LOGIN)?
+        b.add(.Get, "/recover", RECOVER_FORM)?
+        b.add(.Post, "/recover", RECOVER)?
+        b.add(.Post, "/write/account/recovery", NEW_CODE)?
         b.add(.Get, "/signup", SIGNUP_FORM)?
         b.add(.Post, "/signup", SIGNUP)?
         b.add(.Get, "/internal/tls", TLS_ASK)?
