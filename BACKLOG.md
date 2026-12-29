@@ -6,7 +6,7 @@ Worked through in order, one pull request each.
 - [x] Nightly backups
 - [x] Accented titles make readable addresses (other alphabets still become `post`)
 - [x] Old links keep working when a post's address changes
-- [ ] Remove single images
+- [x] Remove single images
 - [ ] A way back in after a forgotten password
 - [ ] Sign-up closed unless opened
 - [ ] CI tests against a real Postgres

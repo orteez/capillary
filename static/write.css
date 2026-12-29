@@ -133,3 +133,6 @@ body.editor #body { flex: 1; min-height: 0; resize: none; padding-bottom: 2rem; 
 #slash button { display: flex; justify-content: space-between; width: 100%; padding: 0 1.25rem; background: none; border-radius: 0; font-weight: 400; }
 #slash button span { color: var(--soft); font: .85rem ui-monospace, monospace; }
 #slash button[aria-selected=true] { background: var(--wash); }
+
+.images { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: 1rem; }
+.images img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; margin-bottom: .4rem; }

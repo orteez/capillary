@@ -92,15 +92,17 @@ const ACCOUNT: u32 = 22
 const EXPORT: u32 = 23
 const PASSWORD: u32 = 24
 const CLOSE: u32 = 25
+const IMAGES: u32 = 26
+const DROP_IMAGE: u32 = 27
 // And from here are the editor's JSON API.
-const SAVE: u32 = 26
-const PUBLISH: u32 = 27
-const UNPUBLISH: u32 = 28
-const DELETE: u32 = 29
-const PREVIEW: u32 = 30
-const UPLOAD: u32 = 31
+const SAVE: u32 = 28
+const PUBLISH: u32 = 29
+const UNPUBLISH: u32 = 30
+const DELETE: u32 = 31
+const PREVIEW: u32 = 32
+const UPLOAD: u32 = 33
 // Public, like the pages that show it.
-const MEDIA: u32 = 32
+const MEDIA: u32 = 34
 
 fn new_attempts() -> std.sync.Shared<std.sync.Mutex<Vec<Attempt>>> {
     std.sync.Shared.new_mutex<Vec<Attempt>>([])
@@ -598,6 +600,19 @@ fn answer(config: Site, attempts: std.sync.Shared<std.sync.Mutex<Vec<Attempt>>>,
         }
         return redirect("/write")
     }
+    if route == IMAGES { return private_page(images_page(account, Store.images(name)?, "")) }
+    if route == DROP_IMAGE {
+        let file = field(http.Form.parse(body_text(req)), "file")
+        let held = Store.images(name)?
+        if !is_image_name(file) || !held.contains(file) { return redirect("/write/images") }
+        if image_use(account.blog, file) is .Some(place) {
+            return page_response(409, images_page(account, held, "That image is still used in $place. Take it out of there first."))
+        }
+        // The bytes first: if that fails, the image stays listed and they can try again.
+        Blobs.delete("$name/$file")?
+        Store.remove_image(name, file)?
+        return redirect("/write/images")
+    }
     if route == ACCOUNT { return private_page(account_page(name, name == config.owner, "", query(req, "saved") == "1")) }
     if route == EXPORT {
         return http.Response.text(200, std.json.encode(account.blog))
@@ -650,6 +665,8 @@ pub layer App(move site: Site): http.App needs { Store, Blobs, std.sys.Clock, st
         b.add(.Post, "/write/account/password", PASSWORD)?
         b.add(.Post, "/write/account/delete", CLOSE)?
         b.add(.Get, "/write", LIST)?
+        b.add(.Get, "/write/images", IMAGES)?
+        b.add(.Post, "/write/images/delete", DROP_IMAGE)?
         b.add(.Post, "/write/new", NEW)?
         b.add(.Get, "/write/{id}", EDIT)?
         b.add(.Post, "/write/settings", SETTINGS)?
