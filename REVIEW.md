@@ -1,5 +1,8 @@
 # Review, 28 December 2026
 
+> Written against 0.1.4. Accented addresses (0.1.5), redirects from old addresses (0.1.6) and removing
+> images (0.1.7) have since been done. BACKLOG.md has the current order.
+
 A review of capillary 0.1.4 (`97be1db`) against its own goal: *a small blogging app with an editor
 made for phones. Write on your phone. Publish at your own address.* Times are from the saved
 baseline in [PERFORMANCE.md](PERFORMANCE.md), on a laptop, unless marked "one-off".
