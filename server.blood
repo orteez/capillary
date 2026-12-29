@@ -280,14 +280,15 @@ fn blog_page(site: Site, name: str, route: u32, slug: str, tag: str) -> http.Res
     let .Some(account) = open_account(name)? else { return not_found() }
     let base = if site.subdomains { "" } else { "/@${account.name}" }
     let blog = account.blog.clone()
-    if route == HOME { return page_response(200, home_page(blog, base, clean_tag(tag))) }
+    let front = if site.subdomains { site.base_url.clone() } else { "" }
+    if route == HOME { return page_response(200, home_page(blog, base, front, clean_tag(tag))) }
     if route == FEED {
         return http.Response.text(200, feed(blog, site.address(account.name), site.base_url)).with_content_type("application/rss+xml; charset=utf-8")
     }
     for p in blog.posts {
-        if p.live is .Some(live) && live.slug == slug { return page_response(200, post_page(blog, base, live)) }
+        if p.live is .Some(live) && live.slug == slug { return page_response(200, post_page(blog, base, front, live)) }
     }
-    page_response(404, missing_in_blog(blog, base))
+    page_response(404, missing_in_blog(blog, base, front))
 }
 
 /// One uploaded image. Readers get those their pages use; the rest, such as a draft's, only

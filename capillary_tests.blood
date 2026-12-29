@@ -15,14 +15,14 @@ test "slugs are plain lowercase words" {
 test "readers see a draft only once it is published, and edits wait for the next publish" {
     let blog = Blog.empty("My blog")
     let id = written(mut blog, "First", "one")?
-    assert !home_page(blog, "", "").contains("First")
+    assert !home_page(blog, "", "", "").contains("First")
     blog.apply(.Publish { id }, 100)?
-    assert home_page(blog, "", "").contains("href=\"/first\"")
+    assert home_page(blog, "", "", "").contains("href=\"/first\"")
     blog.apply(.Save { id, rev: blog.posts[0].rev, title: "Renamed", body: "two", slug: "first", page: false, tags: [] }, 200)?
     assert blog.posts[0].has_changes()
-    assert !home_page(blog, "", "").contains("Renamed")
+    assert !home_page(blog, "", "", "").contains("Renamed")
     blog.apply(.Publish { id }, 300)?
-    assert home_page(blog, "", "").contains("Renamed")
+    assert home_page(blog, "", "", "").contains("Renamed")
     let .Some(live) = blog.posts[0].live else { fail EditError.Missing }
     assert live.published_at == 100 && live.updated_at == 300
 }
@@ -155,6 +155,9 @@ test "links to a blog work, and dead addresses get a page" {
             assert missing.status == 404
             assert body_of(missing).contains("Page not found")
         }
+        // Without subdomains the blog is part of the site, and gets no extra link.
+        let _ada2 = joined("bea")
+        assert !body_of(http.call(.Get, "/@bea")).contains("capillary home")
     }
 }
 
@@ -167,6 +170,10 @@ test "each blog has its own subdomain, which serves readers only" {
         let host = "Host: ada.blog.example\r\n"
         assert http.call(.Get, "/", host).status == 200
         assert http.call(.Get, "/hi", host).status == 200
+        // Readers of a subdomain can get back to the site's front page.
+        for path in ["/", "/hi", "/nope"] {
+            assert body_of(http.call(.Get, path, host)).contains("href=\"https://blog.example/\">capillary home</a>")
+        }
         assert http.call(.Get, "/login", host).status == 404
         assert http.call(.Get, "/write", host).status == 404
         assert http.call(.Get, "/", "Host: nobody.blog.example\r\n").status == 404
