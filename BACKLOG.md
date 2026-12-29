@@ -5,16 +5,18 @@ measurements in [PERFORMANCE.md](PERFORMANCE.md), and what counts as success in
 [docs/goals.md](docs/goals.md).
 
 - [ ] A time limit on database queries, and failed saves and uploads logged
-- [ ] Sign-up closed unless opened
-- [ ] Compression, and asset addresses the phone can keep
+- [ ] A limit on a whole blog's size, so that no allowed blog fails to save
 - [ ] CI tests against a real Postgres
-- [ ] Posts in their own table (also settles old links, the 41 MB failure and Discover's cost)
+- [ ] Posts in their own table (also settles old links, the size limit and Discover's cost)
+- [ ] A way back in after a forgotten password
+- [ ] Limits against abuse of open sign-up (uploads, saves, Discover listing)
+- [ ] Requests handled more than one at a time, or two copies behind the proxy
+- [ ] A security review, and its fixes
+- [ ] Compression, and asset addresses the phone can keep
 - [ ] Open the editor offline, and list unsent writing
 - [ ] Show the address after publishing; bring the photo button into view; describe images
-- [ ] A way back in after a forgotten password
 - [ ] Backups copied off the machine (needs a destination)
 - [ ] Addresses for titles in other alphabets
-- [ ] Requests handled more than one at a time (measure again after the posts table)
 - [ ] Images in R2 not downloaded again on every view
 
 ## Done
@@ -28,6 +30,7 @@ measurements in [PERFORMANCE.md](PERFORMANCE.md), and what counts as success in
 ## Needs a person
 
 - Try the editor on a real phone: type, go offline, type more, reconnect, add a photo.
-- Confirm or change the goals in [docs/goals.md](docs/goals.md).
+- Say where the public site will run and under what domain; a tailnet address can't be public.
+- Say who readers and writers report problems to (`CAPILLARY_CONTACT`).
 - Name somewhere off this machine for backups.
 - Say when the old stopped containers can be removed.

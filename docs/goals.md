@@ -1,12 +1,12 @@
 # Project goals
 
-**Draft, not yet confirmed.** Baselines are from 28 December 2026.
+The audience was confirmed as the public on 28 December 2026; the targets are still proposals.
+Baselines are from that day.
 
-**For:** one writer, or a few who know each other, writing on phones.
+**For:** anyone who wants to write a blog from a phone, signing up without knowing the owner.
 **Success:** they write and publish from a phone without losing anything, and links they share keep
 working.
-**Not goals (for now):** open public sign-up at scale, custom domains, importing from elsewhere, AI
-features.
+**Not goals (for now):** custom domains, importing from elsewhere, AI features.
 
 ## G1: Writing on a phone is never lost
 
@@ -31,3 +31,13 @@ features.
 - **Target:** editor ready again in under 0.7 s; no page waits on a stalled database for more
   than 5 s.
 - **Guardrail:** readers get no scripts; a reader's post stays under 15 KB.
+
+## G4: Strangers can sign up safely
+
+- **Measure:** `node bench/run.mjs` for how long one writer holds up others, server tests for limits and
+  password reset, and a security review.
+- **Baseline:** no password reset; one request at a time; a stalled query stops the site; a blog the
+  limits allow (41 MB) fails to save; no security review.
+- **Target:** one writer cannot stop or noticeably slow the others, a locked-out writer can get back
+  in, and a security review has no open high findings.
+- **Guardrail:** readers get no scripts, and no email address is required without the owner agreeing.
