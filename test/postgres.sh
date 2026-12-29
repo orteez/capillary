@@ -37,3 +37,9 @@ docker rm -f "$name" >/dev/null
 docker exec "$name-db" psql -q -v ON_ERROR_STOP=1 -U postgres -c "UPDATE accounts a SET doc = replace(a.doc, '\"posts\":[]', '\"posts\":[' || coalesce((SELECT string_agg(p.doc, ',' ORDER BY p.id) FROM posts p WHERE p.owner = a.name), '') || ']'); DELETE FROM posts"
 app
 node "$(dirname "$0")/postgres.mjs" "http://127.0.0.1:$port" again
+# A backup has to go back in: dump, restore into an empty database, and count.
+docker exec "$name-db" psql -q -U postgres -c "CREATE DATABASE restored"
+docker exec "$name-db" sh -c 'pg_dump -U postgres postgres | psql -q -v ON_ERROR_STOP=1 -U postgres restored' >/dev/null
+count="SELECT count(*) || ' ' || count(card) FROM posts"
+[ "$(docker exec "$name-db" psql -U postgres -At -c "$count" restored)" = "$(docker exec "$name-db" psql -U postgres -At -c "$count" postgres)" ]
+echo "postgres restore: ok"
