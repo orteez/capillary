@@ -222,9 +222,9 @@ test "links to a blog work, and dead addresses get a page" {
             assert missing.status == 404
             assert body_of(missing).contains("Page not found")
         }
-        // Without subdomains the blog is part of the site, and gets no extra link.
+        // Without subdomains the front page is at "/".
         let _ada2 = joined("bea")
-        assert !body_of(http.call(.Get, "/@bea")).contains("capillary home")
+        assert body_of(http.call(.Get, "/@bea")).contains("<a href=\"/\">capillary home</a>")
     }
 }
 

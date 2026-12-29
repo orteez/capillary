@@ -1,7 +1,7 @@
 namespace capillary
 
 /// Shown in the footer. Keep it the same as `version` in `package.blood`.
-pub const VERSION: str = "0.1.28"
+pub const VERSION: str = "0.1.29"
 
 fn esc(s: str) -> str { html.escape_text(s) }
 
@@ -48,10 +48,10 @@ fn nav(blog: Blog, base: str) -> str {
     out
 }
 
-/// `front` is the site's address, for a blog on its own subdomain to link back to, or "".
+/// Every blog links back to the site's front page. `front` is the site's address for a blog on
+/// its own subdomain, or "" where "/" already leads there.
 fn public_page(blog: Blog, base: str, front: str, title: str, meta: str, main: str) -> str {
-    let back = if front.is_empty() { "" } else { " <a href=\"${esc(front)}/\">capillary home</a>" }
-    "${themed_head(title, false, blog.theme)}$meta<link rel=\"alternate\" type=\"application/rss+xml\" href=\"$base/feed.xml\"></head><body>${nav(blog, base)}<main>$main</main><footer><a href=\"$base/feed.xml\">RSS</a>$back</footer></body></html>"
+    "${themed_head(title, false, blog.theme)}$meta<link rel=\"alternate\" type=\"application/rss+xml\" href=\"$base/feed.xml\"></head><body>${nav(blog, base)}<main>$main</main><footer><a href=\"$base/feed.xml\">RSS</a> <a href=\"${esc(front)}/\">capillary home</a></footer></body></html>"
 }
 
 /// Published posts (not pages), newest first.
