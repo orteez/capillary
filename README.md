@@ -88,6 +88,23 @@ and the files stay on the same machine. To restore the database:
 gunzip -c nightly-db-….sql.gz | docker exec -i capillary-db psql -U capillary capillary
 ```
 
+### Railway
+
+Add a PostgreSQL service, then deploy this repository, which builds from the `Dockerfile`. Give the
+app a public domain and set:
+
+| Variable | Value |
+|---|---|
+| `DATABASE_URL` | `${{Postgres.DATABASE_URL}}?sslmode=disable` (the private network, where `Postgres` is the database service's name) |
+| `CAPILLARY_PASSWORD` | the owner's password |
+| `CAPILLARY_URL` | `https://` and the public domain |
+
+Leave `CAPILLARY_TRUST_PROXY` unset: Railway puts the visitor's address in `X-Real-IP`, which the app
+doesn't read, so the sign-up limit is shared by all visitors.
+
+For images, set the four `R2_` variables. Or set `CAPILLARY_LOCAL_IMAGES=1`, attach a Railway Volume
+at `/data`, and set `RAILWAY_RUN_UID=0`, since the image's own user can't write to a volume.
+
 ### Moving from files
 
 Earlier versions kept everything in the `data` volume. The first start copies its accounts and images
