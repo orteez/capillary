@@ -60,6 +60,11 @@ docker compose cp app:/data ./backup
 
 The build runs the Blood tests and fails if they do.
 
+## Versions
+
+The footer shows the version. Every pull request raises it by 0.0.1, in both `package.blood` and
+`VERSION` in `pages.blood`; CI checks this.
+
 ## Check
 
 ```sh

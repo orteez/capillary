@@ -1,5 +1,8 @@
 namespace capillary
 
+/// Shown in the footer. Keep it the same as `version` in `package.blood`.
+pub const VERSION: str = "0.1.1"
+
 fn esc(s: str) -> str { html.escape_text(s) }
 
 /// Markdown to HTML. Raw HTML is escaped and `javascript:` links are refused by `md`.
@@ -118,7 +121,7 @@ pub fn site_page(title: str, class: str, main: str) -> str { site_page_with(titl
 
 fn site_page_with(title: str, class: str, meta: str, main: str) -> str {
     let links = "<a href=\"/discover\">Discover</a><a href=\"/write\">Write</a>"
-    "${head(title, true)}$meta</head><body class=\"plain $class\">${site_header(links)}<main>$main</main><footer class=\"legal\"><a href=\"/privacy\">Privacy</a> <a href=\"/terms\">Terms</a> <span>Built using <a href=\"https://github.com/anomalyco/blood\">Blood</a></span></footer></body></html>"
+    "${head(title, true)}$meta</head><body class=\"plain $class\">${site_header(links)}<main>$main</main><footer class=\"legal\"><a href=\"/privacy\">Privacy</a> <a href=\"/terms\">Terms</a> <span>v$VERSION · Built using <a href=\"https://github.com/anomalyco/blood\">Blood</a></span></footer></body></html>"
 }
 
 /// How to reach whoever runs the site, if they said.
