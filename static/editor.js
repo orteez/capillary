@@ -15,6 +15,7 @@ let flags = server
 let ours = [mark(server)]  // what the server may hold that came from this phone
 let failures = 0           // saves in a row that didn't get through
 const MAX_OURS = 50
+let said = ''              // the last message, without how full the post is
 
 const splitTags = () => tags.value.split(/[,#]/).map(t => t.trim()).filter(Boolean)
 const fields = () => ({ title: title.value, body: body.value, slug: slug.value.trim(), page: page.checked, tags: splitTags() })
@@ -55,7 +56,12 @@ function changed() {
   serverTimer = setTimeout(save, 900)
 }
 
-function say(text) { status.textContent = text }
+// Near the limit, how full the post is goes beside every message.
+function say(text) {
+  said = text
+  const full = Math.floor(md.bytes(body.value) / md.MAX_BODY * 100)
+  status.textContent = full >= 80 ? `${text} · ${full}% full` : text
+}
 
 async function post(path, data, options = {}) {
   const res = await fetch(path, {
@@ -83,6 +89,7 @@ function save() {
   clearTimeout(serverTimer)
   if (sending) return sending.then(save)
   if (!dirty || conflict) return Promise.resolve(!dirty)
+  if (md.bytes(body.value) > md.MAX_BODY) return Promise.resolve(tooLong())
   const sent = fields()
   const sentMark = mark(sent)
   if (!ours.some(o => o.print === sentMark.print && o.slug === sentMark.slug)) {
@@ -131,6 +138,15 @@ function save() {
     return again ? save() : saved
   })
   return sending
+}
+
+// The server would refuse it, so say how much to cut instead of sending it.
+function tooLong() {
+  const size = md.bytes(body.value)
+  const extra = Math.max(1, Math.ceil(md.words(body.value) * (size - md.MAX_BODY) / size))
+  say(keep() ? 'Not saved' : unkept)
+  notice(`This post is too long to save: cut about ${extra} ${extra === 1 ? 'word' : 'words'}, or move them to another post.`)
+  return false
 }
 
 // Takes the server's revision, when what it holds came from here.

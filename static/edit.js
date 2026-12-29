@@ -213,3 +213,7 @@ export function slashItems(query) {
   return ITEMS.filter(item => `${item.name} ${item.keys}`.toLowerCase().split(' ')
     .some((_, i, words) => words.slice(i).join(' ').startsWith(query)))
 }
+
+// The longest a post can be, in bytes. The same as `MAX_BODY` in `blog.blood`.
+export const MAX_BODY = 200_000
+export const bytes = text => new TextEncoder().encode(text).length

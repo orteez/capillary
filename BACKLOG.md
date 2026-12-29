@@ -6,6 +6,7 @@ measurements in [PERFORMANCE.md](PERFORMANCE.md), and what counts as success in
 
 - [ ] CI tests against a real Postgres
 - [ ] Posts in their own table (also settles old links, the size limit and Discover's cost)
+- [ ] Series: posts in order, with previous and next, and "continue in a new part" (after the posts table)
 - [ ] A way back in after a forgotten password
 - [ ] Limits against abuse of open sign-up (uploads, saves, Discover listing)
 - [ ] Requests handled more than one at a time, or two copies behind the proxy
@@ -26,6 +27,7 @@ measurements in [PERFORMANCE.md](PERFORMANCE.md), and what counts as success in
 - [x] Remove single images
 - [x] A time limit on database queries, and failed saves and uploads logged
 - [x] A limit on a whole blog's size
+- [x] Warn before a post or blog reaches its limit
 
 ## Needs a person
 
