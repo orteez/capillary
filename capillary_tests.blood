@@ -42,6 +42,31 @@ test "a post's old address leads to its new one" {
     }
 }
 
+priv fn applied(mut blog: Blog, change: Change) -> bool {
+    try {
+        let _ = blog.apply(change, 1)?
+        true
+    } catch {
+        _ => false
+    }
+}
+
+test "a blog stops growing at its limit, and can still shrink" {
+    let blog = Blog.empty("t")
+    let big = "x".repeat(MAX_BODY)
+    let saved: u64 = 0
+    while saved < 200 {
+        assert applied(mut blog, .Create)
+        if !applied(mut blog, .Save { id: saved + 1, rev: 1, title: "t", body: big.clone(), slug: "", page: false, tags: [] }) { break }
+        saved += 1
+    }
+    assert saved == 74
+    // Publishing keeps a second copy, so it counts too.
+    assert !applied(mut blog, .Publish { id: 1 })
+    assert applied(mut blog, .Save { id: 1, rev: 2, title: "t", body: "small", slug: "", page: false, tags: [] })
+    assert applied(mut blog, .Publish { id: 1 })
+}
+
 test "readers see a draft only once it is published, and edits wait for the next publish" {
     let blog = Blog.empty("My blog")
     let id = written(mut blog, "First", "one")?

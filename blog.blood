@@ -81,6 +81,9 @@ pub const MAX_POSTS: u64 = 500
 pub const MAX_BODY: u64 = 200_000
 pub const MAX_TITLE: u64 = 300
 pub const MAX_INTRO: u64 = 20_000
+/// The text one blog may hold, drafts and published copies together. A save sends the
+/// whole blog to the database twice, and the driver takes no message over 64 MiB.
+pub const MAX_BLOG: u64 = 15_000_000
 
 pub fn Blog.empty(title: str) -> Blog {
     Blog { title: title.clone(), intro: DEFAULT_INTRO, theme: "", next_id: 1, posts: [] }
@@ -201,6 +204,23 @@ pub fn Blog.moved(blog: Blog, slug: str) -> Option<str> {
     .None
 }
 
+fn live_size(post: Post) -> u64 {
+    if post.live is .Some(live) { live.title.len() + live.body.len() } else { 0 }
+}
+
+/// Bytes of text in the blog.
+fn Blog.size(blog: Blog) -> u64 {
+    let total = blog.intro.len()
+    for p in blog.posts { total += p.title.len() + p.body.len() + live_size(p) }
+    total
+}
+
+/// Refuses a change that would take `was` bytes to `will`, past what a blog may hold. A
+/// blog already over can still be made smaller.
+fn Blog.room_for(blog: Blog, was: u64, will: u64) fails { EditError } {
+    if will > was && blog.size() - was + will > MAX_BLOG { fail .TooBig }
+}
+
 /// Applies one change and returns the id it touched (0 for settings).
 pub fn Blog.apply(mut blog: Blog, change: Change, now: i64) -> u64 fails { EditError } {
     match change {
@@ -219,6 +239,7 @@ pub fn Blog.apply(mut blog: Blog, change: Change, now: i64) -> u64 fails { EditE
             let i = blog.index_of(id)?
             if blog.posts[i].rev != rev { fail .Stale }
             if title.len() > MAX_TITLE || body.len() > MAX_BODY { fail .TooBig }
+            blog.room_for(blog.posts[i].title.len() + blog.posts[i].body.len(), title.len() + body.len())?
             if !slug.is_empty() {
                 if !is_slug(slug) { fail .BadSlug }
                 if slug_taken(blog, slug, id) { fail .SlugTaken }
@@ -234,6 +255,7 @@ pub fn Blog.apply(mut blog: Blog, change: Change, now: i64) -> u64 fails { EditE
         }
         .Publish { id } => {
             let i = blog.index_of(id)?
+            blog.room_for(live_size(blog.posts[i]), blog.posts[i].title.len() + blog.posts[i].body.len())?
             if blog.posts[i].slug.is_empty() {
                 let slug = free_slug(blog, blog.posts[i])
                 blog.posts[i].slug = slug
@@ -279,6 +301,7 @@ pub fn Blog.apply(mut blog: Blog, change: Change, now: i64) -> u64 fails { EditE
         }
         .Settings { title, intro, listed, theme } => {
             if title.len() > MAX_TITLE || intro.len() > MAX_INTRO { fail .TooBig }
+            blog.room_for(blog.intro.len(), intro.len())?
             blog.title = title.clone()
             blog.intro = intro.clone()
             blog.listed = listed
