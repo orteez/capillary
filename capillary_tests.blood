@@ -53,13 +53,13 @@ priv fn applied(mut blog: Blog, change: Change) -> bool {
 
 test "the posts list warns when the blog is nearly full" {
     let account = Account.new("ada", "correct horse", std.slice.to_vec(std.bytes.of_str("0123456789abcdef")), 1)
-    assert !list_page(account, "https://blog.example/@ada", []).contains("% full")
+    assert !list_page(account, "https://blog.example/@ada", [], false).contains("% full")
     let big = "x".repeat(MAX_BODY)
     for i in 0..61 {
         assert applied(mut account.blog, .Create)
         assert applied(mut account.blog, .Save { id: i + 1, rev: 1, title: "t", body: big.clone(), slug: "", page: false, tags: [], series: "" })
     }
-    assert list_page(account, "https://blog.example/@ada", []).contains("Your blog is 81% full")
+    assert list_page(account, "https://blog.example/@ada", [], false).contains("Your blog is 81% full")
 }
 
 test "a blog stops growing at its limit, and can still shrink" {
@@ -154,7 +154,7 @@ const FORM: str = "Content-Type: application/x-www-form-urlencoded\r\n"
 /// Signs up `name` and returns the headers its session sends.
 priv fn joined(name: str) -> str needs { http.App } {
     let made = http.call(.Post, "/signup", FORM, "name=$name&password=correct+horse")
-    assert made.status == 303
+    assert made.status == 200
     let set = made.header("set-cookie") ?? ""
     assert set.contains("HttpOnly") && set.contains("Secure") && !set.contains("Domain")
     let end = set.find(";") catch { _ => return "" }
@@ -448,6 +448,41 @@ test "parts of a series are linked in the order they were published" {
         assert !body_of(http.call(.Get, "/@ada?series=other")).contains("href=\"/@ada/one\"")
         assert http.call(.Post, "/api/posts/9/continue", api).status == 404
     }
+}
+
+/// The recovery code a page shows.
+priv fn shown_code(page: str) -> str {
+    let start = page.find("<p class=\"code\">") catch { _ => return "" }
+    let rest: str = page[start + 16..].clone()
+    let end = rest.find("<") catch { _ => return "" }
+    rest[0..end].clone()
+}
+
+test "a forgotten password is replaced with the recovery code, once" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, Blobs.Memory, std.sys.Stdio.Null, App(test_site(false)) } {
+        let made = http.call(.Post, "/signup", FORM, "name=ada&password=correct+horse")
+        let code = shown_code(body_of(made))
+        assert code.len() == 24
+
+        let wrong = "name=ada&code=aaaa-aaaa-aaaa-aaaa-aaaa&password=a+new+password"
+        assert http.call(.Post, "/recover", FORM, wrong).status == 401
+        assert http.call(.Post, "/recover", FORM, "name=nobody&code=$code&password=a+new+password").status == 401
+        assert http.call(.Post, "/recover", FORM, "name=ada&code=$code&password=short").status == 422
+        // Capitals and missing dashes are fine.
+        let typed = std.text.upper(code).replace("-", "")
+        let done = http.call(.Post, "/recover", FORM, "name=ada&code=$typed&password=a+new+password")
+        assert done.status == 200 && (done.header("set-cookie") ?? "").contains("HttpOnly")
+        assert shown_code(body_of(done)).len() == 24
+        assert http.call(.Post, "/login", FORM, "name=ada&password=correct+horse").status == 401
+        assert http.call(.Post, "/login", FORM, "name=ada&password=a+new+password").status == 303
+    }
+}
+
+test "a recovery code is written and read without capitals or dashes mattering" {
+    let code = recovery_code([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 255])
+    assert code == "abcd-efgh-jkmn-pqrs-tuvx"
+    assert recovery_hash("ada", code) == recovery_hash("ada", " ABCD efghjkmnpqrstuvx")
+    assert recovery_hash("ada", code) != recovery_hash("bob", code)
 }
 
 const GIF: str = "GIF89a-not-really-a-picture"

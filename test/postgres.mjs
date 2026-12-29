@@ -25,9 +25,11 @@ const signIn = async (name, password, status = 303) => (await expect(status, '/l
 
 if (pass === 'first') {
   const owner = await signIn('owner', 'check-password')
-  const ada = (await expect(303, '/signup', { form: { name: 'ada', password: 'first-password', listed: '1' } })).cookie
+  const joined = await expect(200, '/signup', { form: { name: 'ada', password: 'first-password', listed: '1' } })
+  const ada = joined.cookie
+  const code = /<p class="code">([^<]+)</.exec(joined.text)[1]
   await expect(409, '/signup', { form: { name: 'ada', password: 'another-password' } })
-  await expect(303, '/signup', { form: { name: 'bea', password: 'bea-password' } })
+  await expect(200, '/signup', { form: { name: 'bea', password: 'bea-password' } })
   // Three blogs is the most this instance takes.
   await expect(503, '/signup', { form: { name: 'cal', password: 'cal-password' } })
 
@@ -58,6 +60,9 @@ if (pass === 'first') {
 
   await expect(303, '/write/account/password', { cookie: ada, form: { current: 'first-password', password: 'second-password' } })
   await signIn('ada', 'first-password', 401)
+  // Posting, saving and a password change all keep the code. Using it spends it.
+  await expect(200, '/recover', { form: { name: 'ada', code, password: 'second-password' } })
+  await expect(401, '/recover', { form: { name: 'ada', code, password: 'third-password' } })
 
   await expect(303, '/write/suspend', { cookie: owner, form: { name: 'bea' } })
   await expect(404, '/@bea')
@@ -85,6 +90,6 @@ if (pass === 'first') {
   await expect(303, '/write/account/delete', { cookie: ada, form: { current: 'second-password' } })
   await expect(404, '/@ada')
   // Its place is free again.
-  await expect(303, '/signup', { form: { name: 'cal', password: 'cal-password' } })
+  await expect(200, '/signup', { form: { name: 'cal', password: 'cal-password' } })
 }
 console.log(`postgres ${pass}: ok`)

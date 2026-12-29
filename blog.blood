@@ -102,7 +102,7 @@ pub fn Blog.index_of(blog: Blog, id: u64) -> u64 fails { EditError } {
 }
 
 fn is_reserved(slug: str) -> bool {
-    slug == "write" || slug == "api" || slug == "static" || slug == "login" || slug == "signup" || slug == "admin" || slug == "internal" || slug == "discover" || slug == "privacy" || slug == "terms"
+    slug == "write" || slug == "api" || slug == "static" || slug == "login" || slug == "recover" || slug == "signup" || slug == "admin" || slug == "internal" || slug == "discover" || slug == "privacy" || slug == "terms"
 }
 
 pub fn is_slug(s: str) -> bool {

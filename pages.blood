@@ -1,7 +1,7 @@
 namespace capillary
 
 /// Shown in the footer. Keep it the same as `version` in `package.blood`.
-pub const VERSION: str = "0.1.17"
+pub const VERSION: str = "0.1.18"
 
 fn esc(s: str) -> str { html.escape_text(s) }
 
@@ -167,7 +167,7 @@ fn contact_line(contact: str) -> str {
 
 pub fn privacy_page(contact: str, local_images: bool) -> str {
     let images = if local_images { "Images are kept on the server that runs this site." } else { "Images are kept in and served from Cloudflare R2, so Cloudflare sees your visit when one loads." }
-    site_page("Privacy", "", "<h1>Privacy</h1><h2>What is stored</h2><p>Your blog name, a salted hash of your password, your posts and drafts, the images you upload, and your blog's settings. No email address is asked for.</p><h2>Cookies and tracking</h2><p>One cookie keeps you signed in, for up to 30 days. There are no analytics, advertising or tracking scripts.</p><h2>On your device</h2><p>The editor keeps a copy of unsaved writing in your browser until the server has it.</p><h2>Visitor addresses</h2><p>Network addresses are held in memory for a few minutes to limit repeated sign-in attempts. The network and proxy in front of this site may keep their own logs.</p><h2>Images in posts</h2><p>An uploaded image is public while a published post, page or home text uses it. Otherwise only you can see it, signed in. It stays stored until you remove it or delete the blog. $images The editor removes a photo\'s location and camera details before sending it; animated GIFs are sent as they are. Linked images are loaded from wherever the writer linked them, so that host sees your visit.</p><h2>Leaving</h2><p>Under Account you can download everything you wrote and delete your blog, images included. Copies may remain in backups for a while.</p><h2>Questions</h2><p>${contact_line(contact)}</p>")
+    site_page("Privacy", "", "<h1>Privacy</h1><h2>What is stored</h2><p>Your blog name, salted hashes of your password and recovery code, your posts and drafts, the images you upload, and your blog's settings. No email address is asked for.</p><h2>Cookies and tracking</h2><p>One cookie keeps you signed in, for up to 30 days. There are no analytics, advertising or tracking scripts.</p><h2>On your device</h2><p>The editor keeps a copy of unsaved writing in your browser until the server has it.</p><h2>Visitor addresses</h2><p>Network addresses are held in memory for a few minutes to limit repeated sign-in attempts. The network and proxy in front of this site may keep their own logs.</p><h2>Images in posts</h2><p>An uploaded image is public while a published post, page or home text uses it. Otherwise only you can see it, signed in. It stays stored until you remove it or delete the blog. $images The editor removes a photo\'s location and camera details before sending it; animated GIFs are sent as they are. Linked images are loaded from wherever the writer linked them, so that host sees your visit.</p><h2>Leaving</h2><p>Under Account you can download everything you wrote and delete your blog, images included. Copies may remain in backups for a while.</p><h2>Questions</h2><p>${contact_line(contact)}</p>")
 }
 
 pub fn terms_page(contact: str) -> str {
@@ -202,12 +202,22 @@ pub fn account_page(name: str, is_owner: bool, message: str, saved: bool) -> str
         out.push("<h2>Password</h2><p class=\"hint\">The owner's password is set with CAPILLARY_PASSWORD on the server.</p>")
     } else {
         out.push("<h2>Change password</h2><form method=\"post\" action=\"/write/account/password\"><label>Current password<input type=\"password\" name=\"current\" autocomplete=\"current-password\" required></label><label>New password<input type=\"password\" name=\"password\" minlength=\"8\" autocomplete=\"new-password\" required></label><button class=\"primary\">Change password</button></form>")
+        out.push("<h2>Recovery code</h2><p class=\"hint\">Lets you set a new password if you forget this one. Making a new code cancels the old one.</p><form method=\"post\" action=\"/write/account/recovery\"><label>Current password<input type=\"password\" name=\"current\" autocomplete=\"current-password\" required></label><button>Make a new code</button></form>")
         out.push("<h2>Delete your blog</h2><details><summary>Delete this blog for good</summary><form method=\"post\" action=\"/write/account/delete\"><p>Every post and draft is removed. This can't be undone.</p><label>Your password<input type=\"password\" name=\"current\" autocomplete=\"current-password\" required></label><button class=\"danger\">Delete my blog</button></form></details>")
     }
     site_page("Account", "narrow", out)
 }
 
 /// For an address that leads nowhere on the site itself.
+/// The only time a recovery code is shown.
+pub fn code_page(name: str, code: str) -> str {
+    site_page("Your recovery code", "narrow", "<h1>Save your recovery code</h1><p>If you forget your password, this code and your blog name, <strong>${esc(name)}</strong>, are the only way back in. It won't be shown again.</p><p class=\"code\">$code</p><p class=\"hint\">Keep it somewhere other than this phone, such as a password manager or on paper.</p><p><a class=\"button primary wide-button\" href=\"/write\">I've saved it</a></p>")
+}
+
+pub fn recover_page(message: str, name: str) -> str {
+    site_page("Forgot your password", "narrow", "<h1>Set a new password</h1>${problem(message)}<form method=\"post\" action=\"/recover\"><label>Blog name<input name=\"name\" value=\"${esc(name)}\" autocomplete=\"username\" autocapitalize=\"off\" autocorrect=\"off\" required></label><label>Recovery code<input name=\"code\" autocomplete=\"off\" autocapitalize=\"off\" autocorrect=\"off\" required></label><label>New password<input type=\"password\" name=\"password\" minlength=\"8\" autocomplete=\"new-password\" required></label><button class=\"primary wide\">Set password</button></form><p class=\"hint\">No code? Ask whoever runs this site. <a href=\"/login\">Sign in</a></p>")
+}
+
 pub fn missing_page() -> str {
     site_page("Page not found", "", "<h1>Page not found</h1><p>There is nothing at this address.</p><p class=\"actions\"><a class=\"button primary\" href=\"/\">Go to the front page</a><a class=\"button\" href=\"/discover\">Discover blogs</a></p>")
 }
@@ -271,7 +281,7 @@ fn problem(message: str) -> str {
 }
 
 pub fn login_page(message: str, name: str) -> str {
-    site_page("Sign in", "narrow", "<h1>Sign in</h1>${problem(message)}<form method=\"post\" action=\"/login\"><label>Blog name<input name=\"name\" value=\"${esc(name)}\" autocomplete=\"username\" autocapitalize=\"off\" autocorrect=\"off\" required></label><label>Password<input type=\"password\" name=\"password\" autocomplete=\"current-password\" required></label><button class=\"primary wide\">Sign in</button></form><p class=\"hint\">No blog yet? <a href=\"/signup\">Start one</a></p>")
+    site_page("Sign in", "narrow", "<h1>Sign in</h1>${problem(message)}<form method=\"post\" action=\"/login\"><label>Blog name<input name=\"name\" value=\"${esc(name)}\" autocomplete=\"username\" autocapitalize=\"off\" autocorrect=\"off\" required></label><label>Password<input type=\"password\" name=\"password\" autocomplete=\"current-password\" required></label><button class=\"primary wide\">Sign in</button></form><p class=\"hint\"><a href=\"/recover\">Forgot your password?</a></p><p class=\"hint\">No blog yet? <a href=\"/signup\">Start one</a></p>")
 }
 
 /// `example` shows where a blog called `yourname` would live; `signup.js` fills in the name.
@@ -292,10 +302,11 @@ fn draft_row(p: Post) -> str {
     "<li><a href=\"/write/${p.id}\"><strong>$name</strong><span class=\"meta\">$notes${time_tag(p.updated_at)}$tags</span></a></li>"
 }
 
-pub fn list_page(account: Account, address: str, others: Vec<Account>) -> str {
+pub fn list_page(account: Account, address: str, others: Vec<Account>, unrecoverable: bool) -> str {
     let blog = account.blog.clone()
     let links = "<a href=\"/discover\">Discover</a><a href=\"${esc(address)}\">View blog</a>"
     let out = "${head("Write", true)}</head><body class=\"plain\">${site_header(links)}<main><div class=\"row\"><div><h1>${esc(blog.title)}</h1><p class=\"hint\">${esc(address)}</p></div><form method=\"post\" action=\"/write/new\"><button class=\"primary\">New post</button></form></div>"
+    if unrecoverable { out.push("<p class=\"hint\">You have no recovery code, so a forgotten password can't be replaced. <a href=\"/write/account\">Make one</a></p>") }
     let used = blog.size() * 100 / MAX_BLOG
     if used >= 80 { out.push("<p class=\"problem\" role=\"status\">Your blog is $used% full. Delete or shorten posts to keep writing.</p>") }
     let posts = blog.posts.clone()

@@ -280,6 +280,19 @@ pub layer Store.Postgres(move config: pg.Config): Store needs { std.sys.Net, std
         })
     }
 
+    fn set_recovery(name: str, hash: Vec<u8>) fails { Down } {
+        std.sync.Shared.with_mutex(idle, { mut c =>
+            // Splits the row first, if it still holds posts, as `put` does.
+            if load(server, mut c, name)?.is_none() { return }
+            let found = rows(server, mut c, "SELECT doc FROM accounts WHERE name = $1", [pg.Param.text(name)])?
+            if one(found) is .Some(doc) {
+                let account = decode_account(doc)?
+                account.recovery = hash.clone()
+                let _ = rows(server, mut c, "UPDATE accounts SET doc = $2 WHERE name = $1 AND doc = $3", [pg.Param.text(name), pg.Param.text(std.json.encode(account)), pg.Param.text(doc)])?
+            }
+        })
+    }
+
     fn remove(name: str) fails { Down } {
         let _ = std.sync.Shared.with_mutex(idle, { mut c => rows(server, mut c, "DELETE FROM accounts WHERE name = $1", [pg.Param.text(name)])? })
     }
