@@ -124,8 +124,10 @@ body.editor #body { flex: 1; min-height: 0; resize: none; padding-bottom: 2rem; 
 .tools svg { width: 1.35rem; height: 1.35rem; }
 .tools [data-act=insert] { color: var(--link); background: var(--wash); margin-right: .3rem; }
 .tools button:active { background: var(--line); }
-/* With the keyboard up, the space goes to the words. */
-.keyboard #options { display: none; }
+/* With the keyboard up, the space goes to the words, unless it is up for the options:
+   hiding a field being typed in drops the keyboard, which shows it again, and so on. */
+.keyboard #options:not(:focus-within) { display: none; }
+.keyboard:has(#options:focus-within) .tools { display: none; }
 .keyboard .tools { padding-bottom: .3rem; }
 .keyboard #title { padding-top: .5rem; }
 

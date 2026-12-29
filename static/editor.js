@@ -491,6 +491,7 @@ function fit() {
   scrollTo(0, 0)
   document.body.classList.toggle('keyboard', innerHeight - view.height > 120 || view.height < 500)
   if (document.activeElement === body) revealCaret()
+  else if ($('options').contains?.(document.activeElement)) document.activeElement.scrollIntoView({ block: 'nearest' })
 }
 view?.addEventListener('resize', fit)
 view?.addEventListener('scroll', fit)
