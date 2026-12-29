@@ -4,7 +4,7 @@ Worked through in order, one pull request each.
 
 - [x] Privacy page says where images really are
 - [x] Nightly backups
-- [ ] Non-English titles make readable addresses
+- [x] Accented titles make readable addresses (other alphabets still become `post`)
 - [ ] Old links keep working when a post's address changes
 - [ ] Remove single images
 - [ ] A way back in after a forgotten password

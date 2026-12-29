@@ -102,12 +102,43 @@ pub fn is_slug(s: str) -> bool {
     !is_reserved(s)
 }
 
+/// Letters an address spells with plain ones, and the curly apostrophes phones type.
+const PLAIN: [(str, str); 97] = [
+    ("à", "a"), ("á", "a"), ("â", "a"), ("ã", "a"), ("ä", "a"), ("å", "a"), ("ā", "a"),
+    ("ă", "a"), ("ą", "a"), ("ç", "c"), ("ć", "c"), ("ĉ", "c"), ("ċ", "c"), ("č", "c"),
+    ("ď", "d"), ("đ", "d"), ("ð", "d"), ("è", "e"), ("é", "e"), ("ê", "e"), ("ë", "e"),
+    ("ē", "e"), ("ĕ", "e"), ("ė", "e"), ("ę", "e"), ("ě", "e"), ("ĝ", "g"), ("ğ", "g"),
+    ("ġ", "g"), ("ģ", "g"), ("ĥ", "h"), ("ħ", "h"), ("ì", "i"), ("í", "i"), ("î", "i"),
+    ("ï", "i"), ("ĩ", "i"), ("ī", "i"), ("ĭ", "i"), ("į", "i"), ("ı", "i"), ("ĵ", "j"),
+    ("ķ", "k"), ("ĺ", "l"), ("ļ", "l"), ("ľ", "l"), ("ŀ", "l"), ("ł", "l"), ("ñ", "n"),
+    ("ń", "n"), ("ņ", "n"), ("ň", "n"), ("ŋ", "n"), ("ò", "o"), ("ó", "o"), ("ô", "o"),
+    ("õ", "o"), ("ö", "o"), ("ø", "o"), ("ō", "o"), ("ŏ", "o"), ("ő", "o"), ("ŕ", "r"),
+    ("ŗ", "r"), ("ř", "r"), ("ś", "s"), ("ŝ", "s"), ("ş", "s"), ("š", "s"), ("ș", "s"),
+    ("ţ", "t"), ("ť", "t"), ("ŧ", "t"), ("ț", "t"), ("ù", "u"), ("ú", "u"), ("û", "u"),
+    ("ü", "u"), ("ũ", "u"), ("ū", "u"), ("ŭ", "u"), ("ů", "u"), ("ű", "u"), ("ų", "u"),
+    ("ŵ", "w"), ("ý", "y"), ("ÿ", "y"), ("ŷ", "y"), ("ź", "z"), ("ż", "z"), ("ž", "z"),
+    ("æ", "ae"), ("œ", "oe"), ("ß", "ss"), ("þ", "th"), ("’", ""), ("‘", ""),
+]
+
+/// `title` in lowercase, with accents taken off Latin letters.
+fn unaccent(title: str) -> str {
+    let low = std.text.lower(title)
+    for pair in PLAIN {
+        if low.contains(pair.0) { low = low.replace(pair.0, pair.1) }
+    }
+    low
+}
+
 /// Lowercase ASCII letters and digits joined by single dashes.
-pub fn slugify(title: str) -> str {
+pub fn slugify(raw: str) -> str {
+    let title = unaccent(raw)
     let out = std.bytes.Bytes.new()
     let gap = false
     for i in 0..title.len() {
-        let c = std.text.ascii_lower(title.byte(i))
+        let c = title.byte(i)
+        // An accent typed as its own character (U+0300 to U+036F) leaves the letter before it.
+        if c == 0xcc || (c == 0xcd && i + 1 < title.len() && title.byte(i + 1) < 0xb0) { continue }
+        if c >= 0x80 && c < 0xc0 && i > 0 && (title.byte(i - 1) == 0xcc || title.byte(i - 1) == 0xcd) { continue }
         if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
             if gap && !out.is_empty() { out.push_byte('-') }
             gap = false
