@@ -136,10 +136,6 @@ fn visitor(site: Site, req: http.Request) -> str {
     last.clone()
 }
 
-fn now_secs() -> i64 needs { std.sys.Clock } {
-    std.sys.Clock.wall().ns / 1_000_000_000
-}
-
 fn page_response(status: u16, move body: str) -> http.Response {
     http.Response.text(status, move body)
         .with_content_type("text/html; charset=utf-8")
@@ -190,8 +186,8 @@ fn asset(site: Site, name: str) -> http.Response needs { std.sys.Fs } {
 }
 
 /// The account a blog is served from, unless there is none or it is suspended.
-fn open_account(name: str) -> Option<Account> needs { Store } {
-    let .Some(account) = Store.find(name) else { return .None }
+fn open_account(name: str) -> Option<Account> needs { Store } fails { Down } {
+    let .Some(account) = Store.find(name)? else { return .None }
     if account.suspended { return .None }
     .Some(move account)
 }
@@ -205,7 +201,7 @@ fn fingerprint(account: Account) -> str {
     "${account.created}-$sum"
 }
 
-fn session(site: Site, req: http.Request) -> Option<Account> needs { Store, std.sys.Clock } {
+fn session(site: Site, req: http.Request) -> Option<Account> needs { Store, std.sys.Clock } fails { Down } {
     let .Some(header) = req.header("cookie") else { return .None }
     let .Some(value) = http.Cookie.get(header, COOKIE) else { return .None }
     let .Some(payload) = http.Cookie.verify(site.key, value) else { return .None }
@@ -213,7 +209,7 @@ fn session(site: Site, req: http.Request) -> Option<Account> needs { Store, std.
     if parts.len() != 3 { return .None }
     let expires = std.num.parse_i64(parts[1]) ?? 0
     if expires <= now_secs() { return .None }
-    let .Some(account) = open_account(parts[0]) else { return .None }
+    let .Some(account) = open_account(parts[0])? else { return .None }
     if fingerprint(account) != parts[2] { return .None }
     .Some(move account)
 }
@@ -255,8 +251,8 @@ fn path_id(req: http.Request) -> u64 {
 
 /// A reader's page from one blog: its home (all posts, or those with `tag`), its feed, or
 /// the post at `slug`.
-fn blog_page(site: Site, name: str, route: u32, slug: str, tag: str) -> http.Response needs { Store } {
-    let .Some(account) = open_account(name) else { return not_found() }
+fn blog_page(site: Site, name: str, route: u32, slug: str, tag: str) -> http.Response needs { Store } fails { Down } {
+    let .Some(account) = open_account(name)? else { return not_found() }
     let base = if site.subdomains { "" } else { "/@${account.name}" }
     let blog = account.blog.clone()
     if route == HOME { return page_response(200, home_page(blog, base, clean_tag(tag))) }
@@ -271,24 +267,17 @@ fn blog_page(site: Site, name: str, route: u32, slug: str, tag: str) -> http.Res
 
 /// One uploaded image. Readers get those their pages use; the rest, such as a draft's, only
 /// the writer who added them. `viewer` is who is signed in, or "".
-fn picture(name: str, file: str, viewer: str, req: http.Request) -> http.Response needs { Store } {
+///
+/// The answer is a short-lived link into the bucket, so the bytes don't pass through here.
+fn picture(name: str, file: str, viewer: str) -> http.Response needs { Store, Blobs } fails { Down } {
     if !is_image_name(file) { return not_found() }
-    let .Some(account) = open_account(name) else { return not_found() }
-    let public = is_published_image(account.blog, file)
-    if !public && viewer != name { return not_found() }
-    let .Some(bytes) = Store.image(name, file) else { return not_found() }
-    // Shared caches ask again each time, so an image taken down stops being served. The name
-    // says what's inside, so an unchanged one needn't be sent twice.
-    let tag = "\"$file\""
-    let answer = if public && (req.header("if-none-match") ?? "") == tag {
-        http.Response.status(304)
-    } else {
-        http.Response.bytes(200, bytes.clone()).with_content_type(image_type(file))
-    }
-    answer
-        .with_header("X-Content-Type-Options", "nosniff")
-        .with_header("Cache-Control", if public { "no-cache" } else { "private, no-store" })
-        .with_header("ETag", tag)
+    let .Some(account) = open_account(name)? else { return not_found() }
+    if !is_published_image(account.blog, file) && viewer != name { return not_found() }
+    if !Store.images(name)?.contains(file) { return not_found() }
+    // Asked again every time, so an image taken down stops being handed out.
+    http.Response.status(302)
+        .with_header("Location", Blobs.link("$name/$file"))
+        .with_header("Cache-Control", "private, no-store")
 }
 
 @derive(std.Json)
@@ -298,35 +287,41 @@ struct Uploaded { url: str }
 struct Refused { error: str }
 
 /// Takes the image itself as the request body and answers with its address.
-fn upload(name: str, req: http.Request) -> http.Response needs { Store } {
+fn upload(name: str, req: http.Request) -> http.Response needs { Store, Blobs } fails { Down } {
     let size = req.body_bytes().len
     if size > MAX_IMAGE { return http.Response.json(413, Refused { error: "That image is too big." }) }
     let .Some(kind) = image_kind(req.body_bytes()) else { return http.Response.json(415, Refused { error: "Only JPEG, PNG and GIF images can be added." }) }
     let file = image_name(req.body_bytes(), kind)
+    // No host, so it works on the blog's own subdomain and survives a change of domain.
+    let made = Uploaded { url: "/media/$name/$file" }
+    let held = Store.images(name)?
+    if held.contains(file) { return http.Response.json(200, made) }
+    let full = Refused { error: "This blog has as many images as it can hold." }
+    if held.len() >= MAX_IMAGES { return http.Response.json(409, full) }
+    Blobs.put("$name/$file", std.slice.to_vec(req.body_bytes()), image_type(file))?
     let (status, message): (u16, str) = try {
-        Store.add_image(name, file, std.slice.to_vec(req.body_bytes()), MAX_IMAGES)?
+        Store.add_image(name, file, MAX_IMAGES)?
         (200, "")
     } catch {
         StoreError.Full => (409, "This blog has as many images as it can hold.")
         StoreError.Taken => (409, "That image couldn't be added.")
-        std.sys.IoError { .. } => (500, "The server couldn't write to disk.")
+        Down => (503, "The server couldn't save that image.")
     }
     if status != 200 { return http.Response.json(status, Refused { error: message }) }
-    // No host, so it works on the blog's own subdomain and survives a change of domain.
-    http.Response.json(200, Uploaded { url: "/media/$name/$file" })
+    http.Response.json(200, made)
 }
 
 @derive(std.Json)
 struct Failure { error: str, draft: Option<Draft> }
 
-fn find_draft(site: Site, name: str, id: u64) -> Option<Draft> needs { Store } {
-    let .Some(account) = Store.find(name) else { return .None }
+fn find_draft(site: Site, name: str, id: u64) -> Option<Draft> needs { Store } fails { Down } {
+    let .Some(account) = Store.find(name)? else { return .None }
     let i = account.blog.index_of(id) catch { _ => return .None }
     .Some(Draft.of(account.blog.posts[i], name, site.address(name)))
 }
 
 /// Runs a change on behalf of the editor and answers with the draft as it now stands.
-fn change_draft(site: Site, name: str, id: u64, change: Change) -> http.Response needs { Store, std.sys.Clock } {
+fn change_draft(site: Site, name: str, id: u64, change: Change) -> http.Response needs { Store, std.sys.Clock } fails { Down } {
     let (status, message): (u16, str) = try {
         Store.apply(name, change, now_secs())?
         (200, "")
@@ -336,9 +331,9 @@ fn change_draft(site: Site, name: str, id: u64, change: Change) -> http.Response
         EditError.BadSlug => (422, "The address can use a-z, 0-9 and dashes.")
         EditError.SlugTaken => (422, "Another post already has that address.")
         EditError.TooBig => (413, "This post is too long.")
-        std.sys.IoError { .. } => (500, "The server couldn't write to disk.")
+        Down => (503, "The server couldn't save just now.")
     }
-    let draft = find_draft(site, name, id)
+    let draft = find_draft(site, name, id)?
     if status == 200 {
         if draft is .Some(d) { return http.Response.json(200, d.clone()) }
         return http.Response.no_content()
@@ -352,10 +347,10 @@ struct SaveBody { rev: u64, title: str, body: str, slug: str, page: bool, tags: 
 @derive(std.Json)
 struct PreviewBody { body: str }
 
-fn save(site: Site, name: str, req: http.Request) -> http.Response needs { Store, std.sys.Clock } {
+fn save(site: Site, name: str, req: http.Request) -> http.Response needs { Store, std.sys.Clock } fails { Down } {
     let sent = std.json.decode<SaveBody>(body_text(req)) catch { _ => return http.Response.status(400) }
     let id = path_id(req)
-    change_draft(site, name, id, .Save { id, rev: sent.rev, title: sent.title.clone(), body: sent.body.clone(), slug: sent.slug.clone(), page: sent.page, tags: sent.tags.clone() })
+    change_draft(site, name, id, .Save { id, rev: sent.rev, title: sent.title.clone(), body: sent.body.clone(), slug: sent.slug.clone(), page: sent.page, tags: sent.tags.clone() })?
 }
 
 fn preview(req: http.Request) -> http.Response {
@@ -366,7 +361,7 @@ fn preview(req: http.Request) -> http.Response {
 
 fn example_address(site: Site) -> str { site.address("yourname") }
 
-fn signup(site: Site, req: http.Request) -> http.Response needs { Store, std.sys.Clock, std.sys.Random } {
+fn signup(site: Site, req: http.Request) -> http.Response needs { Store, std.sys.Clock, std.sys.Random } fails { Down } {
     let form = http.Form.parse(body_text(req))
     let name = std.text.ascii_lower_str(field(form, "name").trim())
     let password = field(form, "password")
@@ -381,7 +376,7 @@ fn signup(site: Site, req: http.Request) -> http.Response needs { Store, std.sys
     if password.len() < 8 || password.len() > 200 {
         return page_response(422, signup_page("Use a password of at least 8 characters.", name, example, invite))
     }
-    if name == site.owner || Store.find(name).is_some() {
+    if name == site.owner || Store.find(name)?.is_some() {
         return page_response(409, signup_page("That name is taken.", name, example, invite))
     }
     let salt = std.sys.Random.bytes(16) catch { _ => return http.Response.status(500) }
@@ -393,7 +388,7 @@ fn signup(site: Site, req: http.Request) -> http.Response needs { Store, std.sys
     } catch {
         StoreError.Taken => 409
         StoreError.Full => 503
-        std.sys.IoError { .. } => 500
+        Down => 503
     }
     if status != 200 {
         return page_response(status, signup_page("That blog couldn't be created.", name, example, invite))
@@ -404,14 +399,16 @@ fn signup(site: Site, req: http.Request) -> http.Response needs { Store, std.sys
 const ROBOTS_TXT: str = "User-agent: *\nDisallow: /write\nDisallow: /api/\nDisallow: /login\nDisallow: /signup\n"
 
 /// A change of password, or closing the account. Both ask for the current password again.
-fn change_account(site: Site, account: Account, req: http.Request, closing: bool) -> http.Response needs { Store, std.sys.Clock, std.sys.Random } {
+fn change_account(site: Site, account: Account, req: http.Request, closing: bool) -> http.Response needs { Store, Blobs, std.sys.Clock, std.sys.Random } fails { Down } {
     let form = http.Form.parse(body_text(req))
     let current = field(form, "current")
     if current.len() > 200 || !account.accepts(current) {
         return page_response(403, account_page(account.name, false, "That current password isn't right.", false))
     }
     if closing {
-        Store.remove(account.name) catch { _ => return http.Response.status(500) }
+        // The images first: if the bucket fails, the account stays and they can try again.
+        for file in Store.images(account.name)? { Blobs.delete("${account.name}/$file")? }
+        Store.remove(account.name)?
         return redirect("/").with_header("Set-Cookie", session_cookie(site, "", 0))
     }
     let password = field(form, "password")
@@ -422,13 +419,164 @@ fn change_account(site: Site, account: Account, req: http.Request, closing: bool
     next.salt = std.sys.Random.bytes(16) catch { _ => return http.Response.status(500) }
     next.hash = hash_password(password, next.salt.clone())
     if next.hash.is_empty() { return http.Response.status(500) }
-    Store.set_password(next.name, next.salt.clone(), next.hash.clone()) catch { _ => return http.Response.status(500) }
+    Store.set_password(next.name, next.salt.clone(), next.hash.clone())?
     // The old cookie named the old password, so this device needs a new one.
     sign_in(site, next, "/write/account?saved=1")
 }
 
+fn answer(config: Site, attempts: std.sync.Shared<std.sync.Mutex<Vec<Attempt>>>, req: http.Request) -> http.Response needs { Store, Blobs, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { Down } {
+    let route = req.route_id()
+
+    // A blog's subdomain serves readers and nothing else.
+    if config.subdomain(req.header("host") ?? "") is .Some(name) {
+        if route == ASSET { return asset(config, req.param(0) ?? "") }
+        // A blog's subdomain holds only its own images.
+        if route == MEDIA && (req.param(0) ?? "") == name { return picture(name, req.param(1) ?? "", "")? }
+        if route == HOME || route == FEED || route == POST { return blog_page(config, name, route, req.param(0) ?? "", query(req, "tag"))? }
+        return not_found()
+    }
+
+    // The site itself.
+    if route == HOME { return page_response(200, landing_page(session(config, req)?.is_some(), example_address(config), config.base_url)) }
+    if route == ASSET { return asset(config, req.param(0) ?? "") }
+    if route == MEDIA {
+        let viewer: str = ""
+        if session(config, req)? is .Some(account) { viewer = account.name.clone() }
+        return picture(req.param(0) ?? "", req.param(1) ?? "", viewer)?
+    }
+    if route == BLOG_HOME || route == BLOG_FEED || route == BLOG_POST {
+        let name = req.param(0) ?? ""
+        let slug = req.param(1) ?? ""
+        let kind = if route == BLOG_HOME { HOME } else if route == BLOG_FEED { FEED } else { POST }
+        if config.subdomains {
+            if !is_name(name) && name != config.owner { return not_found() }
+            let tail = if kind == HOME { "" } else if kind == FEED { "feed.xml" } else { slug }
+            if !tail.is_empty() && tail != "feed.xml" && !is_slug(tail) { return not_found() }
+            return redirect("${config.address(name)}/$tail")
+        }
+        return blog_page(config, name, kind, slug, query(req, "tag"))?
+    }
+    if route == FEED || route == POST { return not_found() }
+    if route == DISCOVER { return page_response(200, discover_page(config, Store.directory()?, query(req, "q"), query(req, "tag"))) }
+    if route == PRIVACY { return page_response(200, privacy_page(config.contact)) }
+    if route == TERMS { return page_response(200, terms_page(config.contact)) }
+    if route == ROBOTS { return http.Response.text(200, ROBOTS_TXT.clone()) }
+    // Caddy asks before getting a certificate for a subdomain.
+    if route == TLS_ASK {
+        let domain = query(req, "domain")
+        if domain == without_port(authority(config)) { return http.Response.status(200) }
+        let .Some(name) = config.subdomain(domain) else { return not_found() }
+        return if open_account(name)?.is_some() { http.Response.status(200) } else { not_found() }
+    }
+
+    if req.method() is .Post && !same_origin(req) { return http.Response.status(403) }
+
+    if route == LOGIN_FORM { return private_page(login_page("", "")) }
+    if route == SIGNUP_FORM { return private_page(signup_page("", "", example_address(config), !config.invite.is_empty())) }
+    if route == SIGNUP {
+        let who = "signup ${visitor(config, req)}"
+        let now = now_secs()
+        if !std.sync.Shared.with_mutex(attempts, { mut a => allow(mut a, who, MAX_SIGNUPS, now) }) {
+            return page_response(429, signup_page("Too many tries. Wait ten minutes.", "", example_address(config), !config.invite.is_empty()))
+        }
+        return signup(config, req)?
+    }
+    if route == LOGIN {
+        let form = http.Form.parse(body_text(req))
+        let name = std.text.ascii_lower_str(field(form, "name").trim())
+        let password = field(form, "password")
+        let who = "login ${visitor(config, req)} $name"
+        let now = now_secs()
+        if !std.sync.Shared.with_mutex(attempts, { mut a => allow(mut a, who, MAX_FAILURES, now) }) {
+            return page_response(429, login_page("Too many tries. Wait ten minutes.", name))
+        }
+        if password.len() <= 200 && open_account(name)? is .Some(account) && account.accepts(password) {
+            std.sync.Shared.with_mutex(attempts, { mut a => forgive(mut a, who) })
+            return sign_in(config, account, "/write")
+        }
+        return page_response(401, login_page("That name or password isn't right.", name))
+    }
+
+    // Everything below is a signed-in writer's, and acts on their own blog only.
+    let api = route >= SAVE
+    let .Some(account) = session(config, req)? else {
+        return if api { http.Response.status(401) } else { redirect("/login") }
+    }
+    let name = account.name.clone()
+    // Another site can't add this header. Naming the writer also stops a tab left open
+    // for one account from saving into another.
+    if api && (req.header("x-capillary") ?? "") != name { return http.Response.status(if req.header("x-capillary").is_none() { 403 } else { 401 }) }
+
+    if route == LIST {
+        let others: Vec<Account> = []
+        if name == config.owner {
+            for other in Store.names()? {
+                if other != name && Store.find(other)? is .Some(a) { others.push(a.clone()) }
+            }
+        }
+        return private_page(list_page(account, config.address(name), others))
+    }
+    if route == EDIT {
+        let id = path_id(req)
+        let .Some(draft) = find_draft(config, name, id)? else { return redirect("/write") }
+        return private_page(editor_page(draft))
+    }
+    if route == NEW {
+        let id = Store.apply(name, .Create, now_secs()) catch { _ => return redirect("/write") }
+        return redirect("/write/$id")
+    }
+    if route == SETTINGS {
+        let form = http.Form.parse(body_text(req))
+        // Browsers send form line breaks as CRLF.
+        let intro = field(form, "intro").replace("\r\n", "\n")
+        Store.apply(name, .Settings { title: field(form, "title"), intro, listed: field(form, "listed") == "1", theme: field(form, "theme") }, now_secs()) catch {
+            EditError.Missing => return http.Response.status(413)
+            EditError.Stale => return http.Response.status(413)
+            EditError.BadSlug => return http.Response.status(413)
+            EditError.SlugTaken => return http.Response.status(413)
+            EditError.TooBig => return http.Response.status(413)
+            Down => fail Down { why: "couldn't set up storage" }
+        }
+        return redirect("/write")
+    }
+    if route == LOGOUT { return redirect("/").with_header("Set-Cookie", session_cookie(config, "", 0)) }
+    if route == SUSPEND {
+        if name != config.owner { return http.Response.status(403) }
+        let target = field(http.Form.parse(body_text(req)), "name")
+        if target != name && Store.find(target)? is .Some(found) {
+            let other = found.clone()
+            other.suspended = !other.suspended
+            Store.put(other)?
+        }
+        return redirect("/write")
+    }
+    if route == ACCOUNT { return private_page(account_page(name, name == config.owner, "", query(req, "saved") == "1")) }
+    if route == EXPORT {
+        return http.Response.text(200, std.json.encode(account.blog))
+            .with_content_type("application/json; charset=utf-8")
+            .with_header("Content-Disposition", "attachment; filename=\"$name.json\"")
+            .with_header("Cache-Control", "no-store")
+    }
+    if route == PASSWORD || route == CLOSE {
+        if name == config.owner { return http.Response.status(403) }
+        let who = "account $name"
+        let now = now_secs()
+        if !std.sync.Shared.with_mutex(attempts, { mut a => allow(mut a, who, MAX_FAILURES, now) }) {
+            return page_response(429, account_page(name, false, "Too many tries. Wait ten minutes.", false))
+        }
+        return change_account(config, account, req, route == CLOSE)?
+    }
+    if route == SAVE { return save(config, name, req)? }
+    if route == PREVIEW { return preview(req) }
+    if route == UPLOAD { return upload(name, req)? }
+    let id = path_id(req)
+    if route == PUBLISH { return change_draft(config, name, id, .Publish { id })? }
+    if route == UNPUBLISH { return change_draft(config, name, id, .Unpublish { id })? }
+    change_draft(config, name, id, .Delete { id })?
+}
+
 /// Every blog, the landing page and the editor.
-pub layer App(move site: Site): http.App needs { Store, std.sys.Clock, std.sys.Fs, std.sys.Random } {
+pub layer App(move site: Site): http.App needs { Store, Blobs, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio } {
     let config: Site = move site
     let attempts: std.sync.Shared<std.sync.Mutex<Vec<Attempt>>> = new_attempts()
 
@@ -470,146 +618,11 @@ pub layer App(move site: Site): http.App needs { Store, std.sys.Clock, std.sys.F
 
     fn handle(mut req: http.Request) -> http.Response {
         if http.unmatched_response(req) is .Some(answer) { return unmatched(req, move answer) }
-        let route = req.route_id()
-
-        // A blog's subdomain serves readers and nothing else.
-        if config.subdomain(req.header("host") ?? "") is .Some(name) {
-            if route == ASSET { return asset(config, req.param(0) ?? "") }
-            // A blog's subdomain holds only its own images.
-            if route == MEDIA && (req.param(0) ?? "") == name { return picture(name, req.param(1) ?? "", "", req) }
-            if route == HOME || route == FEED || route == POST { return blog_page(config, name, route, req.param(0) ?? "", query(req, "tag")) }
-            return not_found()
-        }
-
-        // The site itself.
-        if route == HOME { return page_response(200, landing_page(session(config, req).is_some(), example_address(config), config.base_url)) }
-        if route == ASSET { return asset(config, req.param(0) ?? "") }
-        if route == MEDIA {
-            let viewer: str = ""
-            if session(config, req) is .Some(account) { viewer = account.name.clone() }
-            return picture(req.param(0) ?? "", req.param(1) ?? "", viewer, req)
-        }
-        if route == BLOG_HOME || route == BLOG_FEED || route == BLOG_POST {
-            let name = req.param(0) ?? ""
-            let slug = req.param(1) ?? ""
-            let kind = if route == BLOG_HOME { HOME } else if route == BLOG_FEED { FEED } else { POST }
-            if config.subdomains {
-                if !is_name(name) && name != config.owner { return not_found() }
-                let tail = if kind == HOME { "" } else if kind == FEED { "feed.xml" } else { slug }
-                if !tail.is_empty() && tail != "feed.xml" && !is_slug(tail) { return not_found() }
-                return redirect("${config.address(name)}/$tail")
+        answer(config, attempts, req) catch {
+            Down { why } => {
+                std.sys.Stdio.eprintln("capillary: $why")
+                http.Response.text(503, "The site can't reach its storage just now. Try again shortly.")
             }
-            return blog_page(config, name, kind, slug, query(req, "tag"))
         }
-        if route == FEED || route == POST { return not_found() }
-        if route == DISCOVER { return page_response(200, discover_page(config, Store.directory(), query(req, "q"), query(req, "tag"))) }
-        if route == PRIVACY { return page_response(200, privacy_page(config.contact)) }
-        if route == TERMS { return page_response(200, terms_page(config.contact)) }
-        if route == ROBOTS { return http.Response.text(200, ROBOTS_TXT.clone()) }
-        // Caddy asks before getting a certificate for a subdomain.
-        if route == TLS_ASK {
-            let domain = query(req, "domain")
-            if domain == without_port(authority(config)) { return http.Response.status(200) }
-            let .Some(name) = config.subdomain(domain) else { return not_found() }
-            return if open_account(name).is_some() { http.Response.status(200) } else { not_found() }
-        }
-
-        if req.method() is .Post && !same_origin(req) { return http.Response.status(403) }
-
-        if route == LOGIN_FORM { return private_page(login_page("", "")) }
-        if route == SIGNUP_FORM { return private_page(signup_page("", "", example_address(config), !config.invite.is_empty())) }
-        if route == SIGNUP {
-            let who = "signup ${visitor(config, req)}"
-            let now = now_secs()
-            if !std.sync.Shared.with_mutex(attempts, { mut a => allow(mut a, who, MAX_SIGNUPS, now) }) {
-                return page_response(429, signup_page("Too many tries. Wait ten minutes.", "", example_address(config), !config.invite.is_empty()))
-            }
-            return signup(config, req)
-        }
-        if route == LOGIN {
-            let form = http.Form.parse(body_text(req))
-            let name = std.text.ascii_lower_str(field(form, "name").trim())
-            let password = field(form, "password")
-            let who = "login ${visitor(config, req)} $name"
-            let now = now_secs()
-            if !std.sync.Shared.with_mutex(attempts, { mut a => allow(mut a, who, MAX_FAILURES, now) }) {
-                return page_response(429, login_page("Too many tries. Wait ten minutes.", name))
-            }
-            if password.len() <= 200 && open_account(name) is .Some(account) && account.accepts(password) {
-                std.sync.Shared.with_mutex(attempts, { mut a => forgive(mut a, who) })
-                return sign_in(config, account, "/write")
-            }
-            return page_response(401, login_page("That name or password isn't right.", name))
-        }
-
-        // Everything below is a signed-in writer's, and acts on their own blog only.
-        let api = route >= SAVE
-        let .Some(account) = session(config, req) else {
-            return if api { http.Response.status(401) } else { redirect("/login") }
-        }
-        let name = account.name.clone()
-        // Another site can't add this header. Naming the writer also stops a tab left open
-        // for one account from saving into another.
-        if api && (req.header("x-capillary") ?? "") != name { return http.Response.status(if req.header("x-capillary").is_none() { 403 } else { 401 }) }
-
-        if route == LIST {
-            let others: Vec<Account> = []
-            if name == config.owner {
-                for other in Store.names() {
-                    if other != name && Store.find(other) is .Some(a) { others.push(a.clone()) }
-                }
-            }
-            return private_page(list_page(account, config.address(name), others))
-        }
-        if route == EDIT {
-            let id = path_id(req)
-            let .Some(draft) = find_draft(config, name, id) else { return redirect("/write") }
-            return private_page(editor_page(draft))
-        }
-        if route == NEW {
-            let id = Store.apply(name, .Create, now_secs()) catch { _ => return redirect("/write") }
-            return redirect("/write/$id")
-        }
-        if route == SETTINGS {
-            let form = http.Form.parse(body_text(req))
-            // Browsers send form line breaks as CRLF.
-            let intro = field(form, "intro").replace("\r\n", "\n")
-            Store.apply(name, .Settings { title: field(form, "title"), intro, listed: field(form, "listed") == "1", theme: field(form, "theme") }, now_secs()) catch { _ => return http.Response.status(413) }
-            return redirect("/write")
-        }
-        if route == LOGOUT { return redirect("/").with_header("Set-Cookie", session_cookie(config, "", 0)) }
-        if route == SUSPEND {
-            if name != config.owner { return http.Response.status(403) }
-            let target = field(http.Form.parse(body_text(req)), "name")
-            if target != name && Store.find(target) is .Some(found) {
-                let other = found.clone()
-                other.suspended = !other.suspended
-                Store.put(other) catch { _ => return http.Response.status(500) }
-            }
-            return redirect("/write")
-        }
-        if route == ACCOUNT { return private_page(account_page(name, name == config.owner, "", query(req, "saved") == "1")) }
-        if route == EXPORT {
-            return http.Response.text(200, std.json.encode(account.blog))
-                .with_content_type("application/json; charset=utf-8")
-                .with_header("Content-Disposition", "attachment; filename=\"$name.json\"")
-                .with_header("Cache-Control", "no-store")
-        }
-        if route == PASSWORD || route == CLOSE {
-            if name == config.owner { return http.Response.status(403) }
-            let who = "account $name"
-            let now = now_secs()
-            if !std.sync.Shared.with_mutex(attempts, { mut a => allow(mut a, who, MAX_FAILURES, now) }) {
-                return page_response(429, account_page(name, false, "Too many tries. Wait ten minutes.", false))
-            }
-            return change_account(config, account, req, route == CLOSE)
-        }
-        if route == SAVE { return save(config, name, req) }
-        if route == PREVIEW { return preview(req) }
-        if route == UPLOAD { return upload(name, req) }
-        let id = path_id(req)
-        if route == PUBLISH { return change_draft(config, name, id, .Publish { id }) }
-        if route == UNPUBLISH { return change_draft(config, name, id, .Unpublish { id }) }
-        change_draft(config, name, id, .Delete { id })
     }
 }

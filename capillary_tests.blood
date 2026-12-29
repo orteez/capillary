@@ -109,7 +109,7 @@ test "names that could pass for part of the site are refused" {
 }
 
 test "a new writer publishes to their own path, and only they can change it" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, App(test_site(false)) } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, Blobs.Memory, std.sys.Stdio.Null, App(test_site(false)) } {
         assert http.call(.Get, "/write").status == 303
         assert http.call(.Post, "/api/posts/1/publish", "X-Capillary: ada\r\n").status == 401
         let ada = joined("ada")
@@ -144,7 +144,7 @@ test "a new writer publishes to their own path, and only they can change it" {
 }
 
 test "links to a blog work, and dead addresses get a page" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, App(test_site(false)) } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, Blobs.Memory, std.sys.Stdio.Null, App(test_site(false)) } {
         let ada = joined("ada")
         let list = http.call(.Get, "/write", ada)
         assert body_of(list).contains("href=\"https://blog.example/@ada\"")
@@ -159,7 +159,7 @@ test "links to a blog work, and dead addresses get a page" {
 }
 
 test "each blog has its own subdomain, which serves readers only" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, App(test_site(true)) } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, Blobs.Memory, std.sys.Stdio.Null, App(test_site(true)) } {
         let ada = joined("ada")
         assert http.call(.Post, "/write/new", ada).status == 303
         assert http.call(.Post, "/api/posts/1", as_api(ada, "ada"), POST_BODY).status == 200
@@ -178,7 +178,7 @@ test "each blog has its own subdomain, which serves readers only" {
 }
 
 test "too many wrong passwords close the door for one visitor, not for all" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, App(test_site(false)) } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, Blobs.Memory, std.sys.Stdio.Null, App(test_site(false)) } {
         let _ada = joined("ada")
         let guesser = as_api(FORM, "x")
         guesser.push("X-Forwarded-For: 10.0.0.9\r\n")
@@ -212,7 +212,7 @@ priv layer Stepping: std.sys.Random {
 }
 
 test "a writer changes their password, takes their writing and leaves" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, Stepping, Store.Memory, App(test_site(false)) } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, Stepping, Store.Memory, Blobs.Memory, std.sys.Stdio.Null, App(test_site(false)) } {
         let ada = joined("ada")
         assert http.call(.Get, "/write/account/export").status == 303
         assert http.call(.Post, "/write/new", ada).status == 303
@@ -240,7 +240,7 @@ test "a writer changes their password, takes their writing and leaves" {
 }
 
 test "the pages a public site needs are there" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, App(test_site(false)) } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, Blobs.Memory, std.sys.Stdio.Null, App(test_site(false)) } {
         for path in ["/privacy", "/terms", "/robots.txt", "/"] { assert http.call(.Get, path).status == 200 }
         assert body_of(http.call(.Get, "/")).contains("og:image")
     }
@@ -263,7 +263,7 @@ test "a blog saved before tags and Discover still loads, unlisted" {
 const TAGGED: str = "{\"rev\":1,\"title\":\"A morning <walk>\",\"body\":\"secret body\",\"slug\":\"walk\",\"page\":false,\"tags\":[\"Birds\",\"River walks\"]}"
 
 test "Discover finds listed blogs by search and tag, and nobody else's" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, App(test_site(false)) } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, Blobs.Memory, std.sys.Stdio.Null, App(test_site(false)) } {
         let ada = joined("ada")
         assert http.call(.Post, "/write/new", ada).status == 303
         assert http.call(.Post, "/api/posts/1", as_api(ada, "ada"), TAGGED).status == 200
@@ -295,7 +295,7 @@ test "Discover finds listed blogs by search and tag, and nobody else's" {
 }
 
 test "a writer picks a theme, and only their readers get it" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, App(test_site(false)) } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, Blobs.Memory, std.sys.Stdio.Null, App(test_site(false)) } {
         let ada = joined("ada")
         let bob = joined("bob")
         assert !body_of(http.call(.Get, "/@ada")).contains("/static/theme-")
@@ -313,7 +313,7 @@ test "a writer picks a theme, and only their readers get it" {
 const GIF: str = "GIF89a-not-really-a-picture"
 
 test "a writer adds an image, readers see it, and it goes when the blog does" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, App(test_site(false)) } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, Blobs.Memory, std.sys.Stdio.Null, App(test_site(false)) } {
         let ada = joined("ada")
         assert http.call(.Post, "/api/images", "X-Capillary: ada\r\n", GIF).status == 401
         assert http.call(.Post, "/api/images", ada, GIF).status == 403
@@ -328,7 +328,7 @@ test "a writer adds an image, readers see it, and it goes when the blog does" {
         assert http.call(.Get, url).status == 404
         assert http.call(.Get, url, bob).status == 404
         let mine = http.call(.Get, url, ada)
-        assert mine.status == 200 && body_of(mine) == GIF
+        assert mine.status == 302 && (mine.header("location") ?? "").starts_with("https://blobs.test/ada/")
         assert (mine.header("cache-control") ?? "") == "private, no-store"
 
         assert http.call(.Post, "/write/new", ada).status == 303
@@ -336,16 +336,11 @@ test "a writer adds an image, readers see it, and it goes when the blog does" {
         assert http.call(.Post, "/api/posts/1", as_api(ada, "ada"), draft).status == 200
         assert http.call(.Get, url).status == 404
         assert http.call(.Post, "/api/posts/1/publish", as_api(ada, "ada")).status == 200
-        let got = http.call(.Get, url)
-        assert got.status == 200 && body_of(got) == GIF
-        let tag = got.header("etag") ?? ""
-        assert http.call(.Get, url, "If-None-Match: $tag\r\n").status == 304
+        assert http.call(.Get, url).status == 302
         assert http.call(.Post, "/api/posts/1/unpublish", as_api(ada, "ada")).status == 200
-        // Having seen it once is no way back in.
-        assert http.call(.Get, url, "If-None-Match: $tag\r\n").status == 404
         // The home page text is public too.
         assert http.call(.Post, "/write/settings", ada, "title=Ada&intro=![]($url)").status == 303
-        assert http.call(.Get, url).status == 200
+        assert http.call(.Get, url).status == 302
         assert http.call(.Get, "/media/ada/../../key").status == 404
         assert http.call(.Get, "/media/ada/key").status == 404
         assert http.call(.Post, "/write/account/delete", ada, "current=correct+horse").status == 303
@@ -353,27 +348,32 @@ test "a writer adds an image, readers see it, and it goes when the blog does" {
     }
 }
 
-test "images are kept on disk, up to a limit, and removed with the account" {
-    provide { std.sys.MemFs } {
-        std.sys.Fs.make_dir_all("blogs")?
-        provide { Store.Files([], "blogs", "media") } {
-            Store.create(Account.new("ada", "correct horse", [1, 2, 3, 4, 5, 6, 7, 8], 0), 10)?
-            let bytes = std.slice.to_vec(std.bytes.of_str(GIF))
-            Store.add_image("ada", "a.gif", bytes.clone(), 1)?
-            // The same picture again takes no more room.
-            Store.add_image("ada", "a.gif", bytes.clone(), 1)?
-            let full = try {
-                Store.add_image("ada", "b.gif", bytes.clone(), 1)?
-                false
-            } catch {
-                StoreError.Full => true
-                _ => false
-            }
-            assert full
-            assert Store.image("ada", "a.gif").is_some()
-            Store.remove("ada")?
-            assert Store.image("ada", "a.gif").is_none() && !std.sys.Fs.exists("media/ada")?
-        }
+test "links into the bucket are signed the way S3 expects" {
+    // The worked example from Amazon's Signature Version 4 documentation.
+    let bucket = Bucket { endpoint: "https://examplebucket.s3.amazonaws.com", bucket: "examplebucket", zone: "us-east-1", key_id: "AKIAIOSFODNN7EXAMPLE", secret: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" }
+    let query = presigned_query(bucket, "examplebucket.s3.amazonaws.com", "/test.txt", 1_369_353_600, 86_400)
+    assert query.ends_with("&X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404")
+}
+
+test "a data folder from before the database is imported once" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, Blobs.Memory } {
+        std.sys.Fs.make_dir_all("data/blogs")?
+        std.sys.Fs.make_dir_all("data/media/ada")?
+        let ada = Account.new("ada", "correct horse", [1, 2, 3, 4, 5, 6, 7, 8], 0)
+        std.sys.Fs.write_atomic("data/blogs/ada.json", std.bytes.of_str(std.json.encode(ada)))?
+        let file = image_name(std.bytes.of_str(GIF), "gif")
+        std.sys.Fs.write_atomic("data/media/ada/$file", std.bytes.of_str(GIF))?
+        std.sys.Fs.write_atomic("data/key", std.bytes.of_str("old-signing-key"))?
+
+        import_files("data")?
+        assert Store.find("ada")?.is_some()
+        assert Store.images("ada")?.contains(file)
+        assert signing_key("data")? == std.slice.to_vec(std.bytes.of_str("old-signing-key"))
+
+        // Later starts leave the database alone, even if the files are still there.
+        Store.remove("ada")?
+        import_files("data")?
+        assert Store.find("ada")?.is_none()
     }
 }
 

@@ -1,0 +1,73 @@
+namespace capillary
+
+fn now_secs() -> i64 needs { std.sys.Clock } {
+    std.sys.Clock.wall().ns / 1_000_000_000
+}
+
+/// The key that signs session cookies: made once and kept with the data. One from before the
+/// database (`key` in the data folder) is kept, so nobody is signed out by the move.
+fn signing_key(data: str) -> Vec<u8> needs { Store, std.sys.Fs, std.sys.Random } fails { Down, std.sys.IoError, std.Malformed } {
+    let fresh: Vec<u8> = []
+    if std.sys.Fs.exists("$data/key")? {
+        fresh = std.sys.Fs.read("$data/key")?
+    } else {
+        fresh = std.sys.Random.bytes(32) catch { _ => fail Down { why: "couldn't set up storage" } }
+    }
+    let kept = Store.keep("key", std.enc.hex_str(fresh.view_of()))?
+    let out: Vec<u8> = []
+    out.push_hex_decoded(kept)?
+    out
+}
+
+/// Copies accounts and images from a data folder written before Postgres and R2 into them,
+/// once. The files are left alone. If it stops partway, the next start finishes it.
+fn import_files(data: str) needs { Store, Blobs, std.sys.Fs, std.sys.Clock } fails { Down, std.sys.IoError, std.Malformed, std.json.Bad } {
+    let dir = "$data/blogs"
+    if Store.recall("imported")?.is_some() || !std.sys.Fs.exists(dir)? { return }
+    for entry in std.sys.Fs.list(dir)? {
+        if !entry.name.ends_with(".json") { continue }
+        let account = std.json.decode<Account>(std.sys.Fs.read_text("$dir/${entry.name}")?)?
+        try {
+            Store.create(account, std.u64.MAX)?
+        } catch {
+            StoreError.Taken => {}
+            StoreError.Full => fail Down { why: "couldn't set up storage" }
+            Down => fail Down { why: "couldn't set up storage" }
+        }
+        let folder = "$data/media/${account.name}"
+        if !std.sys.Fs.exists(folder)? { continue }
+        for image in std.sys.Fs.list(folder)? {
+            if !is_image_name(image.name) { continue }
+            let bytes = std.sys.Fs.read("$folder/${image.name}")?
+            Blobs.put("${account.name}/${image.name}", bytes, image_type(image.name))?
+            try {
+                Store.add_image(account.name, image.name, std.u64.MAX)?
+            } catch {
+                _ => fail Down { why: "couldn't set up storage" }
+            }
+        }
+    }
+    let _ = Store.keep("imported", "${now_secs()}")?
+}
+
+/// Makes sure the owner can sign in with the password from the environment. A blog from
+/// before there were accounts (`blog.json`) becomes the owner's.
+fn set_up_owner(data: str, owner: str, password: str) needs { Store, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { Down, std.sys.IoError, std.Malformed, std.json.Bad } {
+    let salt = std.sys.Random.bytes(16) catch { _ => fail Down { why: "couldn't set up storage" } }
+    if Store.find(owner)? is .Some(account) {
+        if !account.accepts(password) {
+            Store.set_password(owner, salt.clone(), hash_password(password, salt.clone()))?
+        }
+        return
+    }
+    let account = Account.new(owner, password, salt, now_secs())
+    let old = "$data/blog.json"
+    if std.sys.Fs.exists(old)? {
+        account.blog = std.json.decode<Blog>(std.sys.Fs.read_text(old)?)?
+    }
+    try {
+        Store.create(account, std.u64.MAX)?
+    } catch {
+        _ => fail Down { why: "couldn't set up storage" }
+    }
+}

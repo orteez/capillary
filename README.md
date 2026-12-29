@@ -7,9 +7,13 @@ A small blogging app with an editor made for phones. Written in
 
 ## Run
 
-Needs Blood 0.0.26 and Clang 16+ (`BLOOD_CC=clang-18` if there is no plain `clang`).
+Needs Blood 0.0.26, Clang 16+ (`BLOOD_CC=clang-18` if there is no plain `clang`), a PostgreSQL
+database and a private Cloudflare R2 bucket.
 
 ```sh
+docker run -d -p 127.0.0.1:5432:5432 -e POSTGRES_PASSWORD=dev postgres:17
+export DATABASE_URL='postgres://postgres:dev@127.0.0.1:5432/postgres?sslmode=disable'
+export R2_ACCOUNT_ID=… R2_BUCKET=… R2_ACCESS_KEY_ID=… R2_SECRET_ACCESS_KEY=…
 CAPILLARY_PASSWORD='choose-a-long-one' CAPILLARY_INSECURE_COOKIE=1 blood run
 ```
 
@@ -24,6 +28,9 @@ Names that could pass for part of the site, such as `www`, `admin` or `billing`,
 | Variable | Default | |
 |---|---|---|
 | `CAPILLARY_PASSWORD` | none, required | The owner's password, at least 8 characters |
+| `DATABASE_URL` | none, required | PostgreSQL. Tables are made at start-up. `sslmode=require` needs TLS 1.3 |
+| `R2_ACCOUNT_ID`, `R2_BUCKET` | none, required | Where images go. `R2_ENDPOINT` replaces the account's address, for another S3-compatible store |
+| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | none, required | An R2 API token with object read and write on that bucket |
 | `CAPILLARY_OWNER` | `owner` | The owner's blog name. The owner can suspend other blogs |
 | `CAPILLARY_URL` | `http://localhost:PORT` | The site's public address |
 | `CAPILLARY_SUBDOMAINS` | off | `1` for a subdomain per blog. Needs wildcard DNS |
@@ -34,7 +41,7 @@ Names that could pass for part of the site, such as `www`, `admin` or `billing`,
 | `CAPILLARY_INSECURE_COOKIE` | off | `1` for plain http in development. Leave unset behind HTTPS |
 | `CAPILLARY_HOST` | loopback | `0.0.0.0` to listen on the network |
 | `PORT` | `8080` | |
-| `CAPILLARY_DATA` | `data` | `blogs/name.json` per account, `media/name/` for images, and the session key. Back this up |
+| `CAPILLARY_DATA` | `data` | Read only, to import from a version that kept files here |
 | `CAPILLARY_ASSETS` | `static` | |
 
 ## Deploy
@@ -42,7 +49,7 @@ Names that could pass for part of the site, such as `www`, `admin` or `billing`,
 With Docker, on an x86-64 machine (Haswell or newer):
 
 ```sh
-cp .env.example .env    # set the password and address
+cp .env.example .env    # set the passwords, address and R2 keys
 docker compose --profile https up -d --build
 ```
 
@@ -52,11 +59,16 @@ only on `127.0.0.1:8080`, for a proxy you already run. Sign-in needs HTTPS.
 
 Tailscale (`tailscale serve 8080`) can't serve subdomains, so leave `CAPILLARY_SUBDOMAINS` empty there.
 
-Back up the `data` volume with:
+Compose runs Postgres beside the app. Back up both the database and the R2 bucket:
 
 ```sh
-docker compose cp app:/data ./backup
+docker compose exec db pg_dump -U capillary capillary > capillary.sql
 ```
+
+### Moving from files
+
+Earlier versions kept everything in the `data` volume. The first start copies its accounts and images
+into Postgres and R2 and records that it has done so. The files are left as they were.
 
 The build runs the Blood tests and fails if they do.
 
@@ -95,7 +107,10 @@ node --test test/*.test.mjs           # editor text operations
 | `account.blood` | Writers, names and password hashing |
 | `static/icon.svg` | The logo; the PNGs beside it are the app icons and link preview |
 | `discover.blood` | Tags, and finding blogs and posts |
-| `store.blood` | `Store` service: in memory for tests, a JSON file per account for real |
+| `store.blood` | `Store` service, and its in-memory version for tests |
+| `db.blood` | `Store` in Postgres: one row of JSON per account |
+| `r2.blood` | Signed requests and links for the image bucket |
+| `setup.blood` | The owner, the session key and the import from files |
 | `pages.blood` | HTML and RSS |
 | `server.blood` | Routes, sign-in, editor API |
 | `static/theme-blood.css` | The Blood theme. Its fonts and their licences (`FONTS.txt`) sit beside it |
@@ -103,12 +118,18 @@ node --test test/*.test.mjs           # editor text operations
 | `static/editor.js` | Autosave, recovery, keyboard handling |
 | `static/signup.js` | Shows the new blog's address as you type |
 
+## Storage caveats
+
+Blood's TLS is pre-alpha and unaudited, and the app uses it to talk to R2 and to any database that
+asks for TLS. The server handles one request at a time, so a slow database or a slow upload to R2
+holds up everyone.
+
 ## Before you open it to others
 
 - Set `CAPILLARY_CONTACT`, and read `/privacy` and `/terms` (in `pages.blood`). They are a plain
   starting point, not legal advice.
 - Decide on `CAPILLARY_INVITE_CODE` if you don't want anyone to sign up.
-- Back up the `data` volume on a schedule.
+- Back up the database and the bucket on a schedule.
 
 ## Not yet
 

@@ -1,37 +1,5 @@
 namespace capillary
 
-/// The signing key: 32 random bytes kept beside the accounts.
-fn signing_key(path: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
-    if !std.sys.Fs.exists(path)? {
-        let fresh = std.sys.Random.bytes(32)?
-        std.sys.Fs.write_atomic(path, fresh.view_of())?
-    }
-    std.sys.Fs.read(path)?
-}
-
-/// Makes sure the owner can sign in with the password from the environment. A blog from
-/// before there were accounts (`blog.json`) becomes the owner's.
-fn set_up_owner(data: str, owner: str, password: str) needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { std.sys.IoError, std.os.Errno, std.Malformed, std.json.Bad } {
-    let dir = "$data/blogs"
-    std.sys.Fs.make_dir_all(dir)?
-    let path = "$dir/$owner.json"
-    let now = std.sys.Clock.wall().ns / 1_000_000_000
-    if std.sys.Fs.exists(path)? {
-        let account = std.json.decode<Account>(std.sys.Fs.read_text(path)?)?
-        if account.accepts(password) { return }
-        account.salt = std.sys.Random.bytes(16)?
-        account.hash = hash_password(password, account.salt.clone())
-        std.sys.Fs.write_atomic(path, std.bytes.of_str(std.json.encode(account)))?
-        return
-    }
-    let account = Account.new(owner, password, std.sys.Random.bytes(16)?, now)
-    let old = "$data/blog.json"
-    if std.sys.Fs.exists(old)? {
-        account.blog = std.json.decode<Blog>(std.sys.Fs.read_text(old)?)?
-    }
-    std.sys.Fs.write_atomic(path, std.bytes.of_str(std.json.encode(account)))?
-}
-
 fn report(message: str) -> u8 needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("capillary: $message")
     1
@@ -49,12 +17,13 @@ pub fn main() -> u8 {
         } catch {
             std.sys.IoError { path, kind } => report("$path: $kind"),
             std.json.Bad { .. } => report("an account file isn't valid JSON; it was left as it is"),
+            Down { why } => report(why),
             e => report_unnamed(),
         }
     }
 }
 
-fn run() needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, std.Malformed, std.json.Bad, http.RouteConflict, std.Overflow } {
+fn run() needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, std.Malformed, std.json.Bad, http.RouteConflict, std.Overflow, Down, pg.Error } {
     let password = std.sys.Env.var("CAPILLARY_PASSWORD") ?? ""
     if password.len() < 8 {
         std.sys.Stdio.eprintln("Set CAPILLARY_PASSWORD (the owner's) to at least 8 characters.")
@@ -68,14 +37,39 @@ fn run() needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, std.Malfo
     let data = std.sys.Env.var("CAPILLARY_DATA") ?? "data"
     let port: u64 = std.num.parse_u64(std.sys.Env.var("PORT") ?? "8080")?
     let public = (std.sys.Env.var("CAPILLARY_HOST") ?? "") == "0.0.0.0"
-    std.sys.Fs.make_dir_all(data)?
+    let database = std.sys.Env.var("DATABASE_URL") ?? ""
+    let account_id = std.sys.Env.var("R2_ACCOUNT_ID") ?? ""
+    let bucket = Bucket {
+        endpoint: std.sys.Env.var("R2_ENDPOINT") ?? "https://$account_id.r2.cloudflarestorage.com",
+        bucket: std.sys.Env.var("R2_BUCKET") ?? "",
+        key_id: std.sys.Env.var("R2_ACCESS_KEY_ID") ?? "",
+        secret: std.sys.Env.var("R2_SECRET_ACCESS_KEY") ?? "",
+    }
+    let unset_endpoint = account_id.is_empty() && std.sys.Env.var("R2_ENDPOINT") is .None
+    if database.is_empty() || unset_endpoint || bucket.bucket.is_empty() || bucket.key_id.is_empty() || bucket.secret.is_empty() {
+        std.sys.Stdio.eprintln("Set DATABASE_URL, R2_ACCOUNT_ID, R2_BUCKET, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY.")
+        return
+    }
+    let postgres = pg.Config.from_url(database)?
+    // Plain http and private addresses are only for a stand-in bucket in development.
+    let plain = bucket.endpoint.starts_with("http://")
+    let fetch = http.ClientFetchConfig { allow_http: plain, allow_private_ips: plain }
 
-    set_up_owner(data, owner, password)?
+    provide { http.DnsLookup, http.ClientFetch(fetch), Blobs.R2(move bucket), Store.Postgres(move postgres) } {
+        Store.prepare()?
+        import_files(data)?
+        set_up_owner(data, owner, password)?
+        serve(data, owner, port, public)?
+    }
+}
+
+/// Serves the site, with storage already in place.
+fn serve(data: str, owner: str, port: u64, public: bool) needs { Store, Blobs, std.sys.Host } fails { std.sys.IoError, std.os.Errno, std.Malformed, http.RouteConflict, std.Overflow, Down } {
     let site = Site {
-        key: signing_key("$data/key")?,
+        key: signing_key(data)?,
         base_url: std.sys.Env.var("CAPILLARY_URL") ?? "http://localhost:$port",
         subdomains: (std.sys.Env.var("CAPILLARY_SUBDOMAINS") ?? "") == "1",
-        owner,
+        owner: owner.clone(),
         invite: std.sys.Env.var("CAPILLARY_INVITE_CODE") ?? "",
         max_blogs: std.num.parse_u64(std.sys.Env.var("CAPILLARY_MAX_BLOGS") ?? "100")?,
         trust_proxy: (std.sys.Env.var("CAPILLARY_TRUST_PROXY") ?? "") == "1",
@@ -83,11 +77,9 @@ fn run() needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, std.Malfo
         assets: std.sys.Env.var("CAPILLARY_ASSETS") ?? "static",
         contact: std.sys.Env.var("CAPILLARY_CONTACT") ?? "",
     }
-    let dir = "$data/blogs"
-    let accounts = load_accounts(dir)?
     let addr = if public { http.ANY_ADDR } else { http.LOOPBACK }
 
-    provide { Store.Files(move accounts, dir.clone(), "$data/media"), App(move site) } {
+    provide { App(move site) } {
         std.sys.Stdio.eprintln("capillary: http://localhost:$port  ")
         let listener = http.listen_on(addr, port.to_u16())?
         defer { std.sys.Net.close(move listener) ?? () }
