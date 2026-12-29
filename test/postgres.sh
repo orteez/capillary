@@ -23,7 +23,7 @@ for _ in $(seq 60); do docker exec "$name-db" pg_isready -q -h 127.0.0.1 && read
 app() {
     docker run -d --name "$name" --network "$name" -p "127.0.0.1:$port:8080" \
         -e CAPILLARY_PASSWORD=check-password -e CAPILLARY_LOCAL_IMAGES=1 -e CAPILLARY_INSECURE_COOKIE=1 \
-        -e CAPILLARY_MAX_BLOGS=3 -e "DATABASE_URL=postgres://postgres:check@$name-db:5432/postgres?sslmode=disable" \
+        -e CAPILLARY_MAX_BLOGS=3 -e "DATABASE_URL=postgres://postgres:check@$name-db:5432/postgres?sslmode=disable&channel_binding=require" \
         "$image" >/dev/null
     for _ in $(seq 30); do curl -fs -o /dev/null "http://127.0.0.1:$port/" && return; sleep 1; done
     return 1

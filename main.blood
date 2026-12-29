@@ -1,5 +1,28 @@
 namespace capillary
 
+/// `url` without `channel_binding`, which Neon puts in the addresses it gives out and the
+/// database driver refuses to read.
+fn without_channel_binding(url: str) -> str {
+    let parts = url.split("?")
+    if parts.len() != 2 { return url.clone() }
+    let out = parts[0].clone()
+    let joint = "?"
+    for pair in parts[1].split("&") {
+        if pair.starts_with("channel_binding=") { continue }
+        out.push(joint)
+        out.push(pair)
+        joint = "&"
+    }
+    out
+}
+
+/// The number in the variable `name`, `fallback` if it is unset or empty.
+fn number(name: str, fallback: u64) -> Option<u64> needs { std.sys.Env } {
+    let text = std.sys.Env.var(name) ?? ""
+    if text.is_empty() { return .Some(fallback) }
+    try { .Some(std.num.parse_u64(text)?) } catch { _ => .None }
+}
+
 /// The database gives up on a statement after five seconds, so that one stuck query can't
 /// hold up every visitor for good. A URL with its own `options` is left alone.
 fn with_time_limit(url: str) -> str {
@@ -26,6 +49,7 @@ pub fn main() -> u8 {
             std.sys.IoError { path, kind } => report("$path: $kind"),
             std.json.Bad { .. } => report("an account file isn't valid JSON; it was left as it is"),
             Down { why } => report(why),
+            pg.Error.Config(why) => report("DATABASE_URL: $why"),
             e => report_unnamed(),
         }
     }
@@ -43,34 +67,34 @@ fn run() needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, std.Malfo
         return
     }
     let data = std.sys.Env.var("CAPILLARY_DATA") ?? "data"
-    let port: u64 = std.num.parse_u64(std.sys.Env.var("PORT") ?? "8080")?
+    let .Some(port) = number("PORT", 8080) else {
+        std.sys.Stdio.eprintln("PORT must be a number.")
+        return
+    }
+    if number("CAPILLARY_MAX_BLOGS", 100).is_none() {
+        std.sys.Stdio.eprintln("CAPILLARY_MAX_BLOGS must be a number.")
+        return
+    }
     let public = (std.sys.Env.var("CAPILLARY_HOST") ?? "") == "0.0.0.0"
     let database = std.sys.Env.var("DATABASE_URL") ?? ""
     // Images in the data folder instead of R2. Asked for by name, so that a real deployment
     // with a key missing fails rather than quietly keeping files.
     let local = (std.sys.Env.var("CAPILLARY_LOCAL_IMAGES") ?? "") == "1"
-    let account_id = std.sys.Env.var("R2_ACCOUNT_ID") ?? ""
-    let bucket = Bucket {
-        endpoint: std.sys.Env.var("R2_ENDPOINT") ?? "https://$account_id.r2.cloudflarestorage.com",
-        bucket: std.sys.Env.var("R2_BUCKET") ?? "",
-        key_id: std.sys.Env.var("R2_ACCESS_KEY_ID") ?? "",
-        secret: std.sys.Env.var("R2_SECRET_ACCESS_KEY") ?? "",
-    }
-    let unset_endpoint = account_id.is_empty() && std.sys.Env.var("R2_ENDPOINT") is .None
+    let bucket = bucket_from_env()
     if database.is_empty() {
         std.sys.Stdio.eprintln("Set DATABASE_URL.")
         return
     }
-    let postgres = pg.Config.from_url(with_time_limit(database))?
+    let postgres = pg.Config.from_url(with_time_limit(without_channel_binding(database)))?
     if local {
-        std.sys.Stdio.eprintln("capillary: keeping images in $data/media, not in R2")
+        std.sys.Stdio.eprintln("capillary: keeping images in $data/media, not in a bucket")
         provide { Blobs.Files("$data/media"), Store.Postgres(move postgres) } {
             start(data, owner, password, port, public)?
         }
         return
     }
-    if unset_endpoint || bucket.bucket.is_empty() || bucket.key_id.is_empty() || bucket.secret.is_empty() {
-        std.sys.Stdio.eprintln("Set R2_ACCOUNT_ID, R2_BUCKET, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY, or CAPILLARY_LOCAL_IMAGES=1 to try capillary without R2.")
+    if bucket.endpoint.is_empty() || bucket.bucket.is_empty() || bucket.key_id.is_empty() || bucket.secret.is_empty() {
+        std.sys.Stdio.eprintln("Set AWS_ENDPOINT_URL_S3, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_REGION (Neon object storage), or the R2_ variables, or CAPILLARY_LOCAL_IMAGES=1 to try capillary without a bucket.")
         return
     }
     // Plain http and private addresses are only for a stand-in bucket in development.
@@ -79,6 +103,37 @@ fn run() needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, std.Malfo
 
     provide { http.DnsLookup, http.ClientFetch(fetch), Blobs.R2(move bucket), Store.Postgres(move postgres) } {
         start(data, owner, password, port, public)?
+    }
+}
+
+fn without_slash(url: str) -> str {
+    if !url.ends_with("/") { return url.clone() }
+    let rest: view str = url[0..url.len() - 1]
+    rest.to_owned()
+}
+
+/// Where images go. Neon object storage is told by the usual `AWS_` variables, which
+/// `neon env pull` writes, and Cloudflare R2 by the `R2_` ones. `endpoint` is "" if neither
+/// says where.
+fn bucket_from_env() -> Bucket needs { std.sys.Env } {
+    let aws = std.sys.Env.var("AWS_ENDPOINT_URL_S3") ?? ""
+    if !aws.is_empty() {
+        return Bucket {
+            endpoint: without_slash(aws),
+            bucket: std.sys.Env.var("CAPILLARY_BUCKET") ?? "uploads",
+            // Part of every signature, so it must be the bucket's own.
+            zone: std.sys.Env.var("AWS_REGION") ?? "us-east-1",
+            key_id: std.sys.Env.var("AWS_ACCESS_KEY_ID") ?? "",
+            secret: std.sys.Env.var("AWS_SECRET_ACCESS_KEY") ?? "",
+        }
+    }
+    let account_id = std.sys.Env.var("R2_ACCOUNT_ID") ?? ""
+    let r2 = if account_id.is_empty() { "" } else { "https://$account_id.r2.cloudflarestorage.com" }
+    Bucket {
+        endpoint: std.sys.Env.var("R2_ENDPOINT") ?? r2,
+        bucket: std.sys.Env.var("R2_BUCKET") ?? "",
+        key_id: std.sys.Env.var("R2_ACCESS_KEY_ID") ?? "",
+        secret: std.sys.Env.var("R2_SECRET_ACCESS_KEY") ?? "",
     }
 }
 
@@ -98,12 +153,12 @@ fn serve(data: str, owner: str, port: u64, public: bool) needs { Store, Blobs, s
         subdomains: (std.sys.Env.var("CAPILLARY_SUBDOMAINS") ?? "") == "1",
         owner: owner.clone(),
         invite: std.sys.Env.var("CAPILLARY_INVITE_CODE") ?? "",
-        max_blogs: std.num.parse_u64(std.sys.Env.var("CAPILLARY_MAX_BLOGS") ?? "100")?,
+        max_blogs: number("CAPILLARY_MAX_BLOGS", 100) ?? 100,
         trust_proxy: (std.sys.Env.var("CAPILLARY_TRUST_PROXY") ?? "") == "1",
         secure_cookie: (std.sys.Env.var("CAPILLARY_INSECURE_COOKIE") ?? "") != "1",
         assets: std.sys.Env.var("CAPILLARY_ASSETS") ?? "static",
         contact: std.sys.Env.var("CAPILLARY_CONTACT") ?? "",
-        local_images: (std.sys.Env.var("CAPILLARY_LOCAL_IMAGES") ?? "") == "1",
+        image_host: if (std.sys.Env.var("CAPILLARY_LOCAL_IMAGES") ?? "") == "1" { "" } else { image_host(bucket_from_env().endpoint) },
     }
     let addr = if public { http.ANY_ADDR } else { http.LOOPBACK }
 

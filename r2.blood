@@ -1,6 +1,6 @@
 namespace capillary
 
-/// An S3-compatible bucket, which is what Cloudflare R2 offers.
+/// An S3-compatible bucket, which is what Neon object storage and Cloudflare R2 offer.
 pub struct Bucket {
     /// `https://<account>.r2.cloudflarestorage.com`, without a closing slash.
     pub endpoint: str
@@ -8,6 +8,13 @@ pub struct Bucket {
     pub zone: str = "auto"
     pub key_id: str
     pub secret: str
+}
+
+/// Who holds the bucket at `endpoint`, as the privacy page names them.
+pub fn image_host(endpoint: str) -> str {
+    if endpoint.contains(".neon.tech") { return "Neon" }
+    if endpoint.contains(".r2.cloudflarestorage.com") { return "Cloudflare" }
+    "a storage provider"
 }
 
 /// How long a link to an image works.

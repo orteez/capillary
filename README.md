@@ -8,12 +8,13 @@ A small blogging app with an editor made for phones. Written in
 ## Run
 
 Needs Blood 0.0.26, Clang 16+ (`BLOOD_CC=clang-18` if there is no plain `clang`), a PostgreSQL
-database and a private Cloudflare R2 bucket.
+database and a private bucket, on [Neon object storage](https://neon.com/docs/storage/overview) or
+Cloudflare R2.
 
 ```sh
 docker run -d -p 127.0.0.1:5432:5432 -e POSTGRES_PASSWORD=dev postgres:17
 export DATABASE_URL='postgres://postgres:dev@127.0.0.1:5432/postgres?sslmode=disable'
-export R2_ACCOUNT_ID=… R2_BUCKET=… R2_ACCESS_KEY_ID=… R2_SECRET_ACCESS_KEY=…
+export AWS_ENDPOINT_URL_S3=… AWS_REGION=… AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=…
 CAPILLARY_PASSWORD='choose-a-long-one' CAPILLARY_INSECURE_COOKIE=1 blood run
 ```
 
@@ -28,8 +29,11 @@ Names that could pass for part of the site, such as `www`, `admin` or `billing`,
 | Variable | Default | |
 |---|---|---|
 | `CAPILLARY_PASSWORD` | none, required | The owner's password, at least 8 characters |
-| `DATABASE_URL` | none, required | PostgreSQL. Tables are made at start-up. `sslmode=require` needs TLS 1.3 |
-| `CAPILLARY_LOCAL_IMAGES` | off | `1` keeps images in the data folder, so no R2 settings are needed |
+| `DATABASE_URL` | none, required | PostgreSQL. Tables are made at start-up. `sslmode=require` needs TLS 1.3. `channel_binding` is ignored. With Neon, use the direct address, not the pooled one |
+| `CAPILLARY_LOCAL_IMAGES` | off | `1` keeps images in the data folder, so no bucket settings are needed |
+| `AWS_ENDPOINT_URL_S3`, `AWS_REGION` | none | Neon object storage, or another S3 store with path-style addresses. If set, the `R2_` variables are ignored |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | none | A key that may read and write the bucket (Neon's `storage:read` and `storage:write`) |
+| `CAPILLARY_BUCKET` | `uploads` | The bucket to use with the `AWS_` variables. `neon.ts` declares `uploads` |
 | `R2_ACCOUNT_ID`, `R2_BUCKET` | none, required | Where images go. `R2_ENDPOINT` replaces the account's address, for another S3-compatible store |
 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | none, required | An R2 API token with object read and write on that bucket |
 | `CAPILLARY_OWNER` | `owner` | The owner's blog name. The owner can suspend other blogs |
@@ -102,7 +106,9 @@ app a public domain and set:
 Leave `CAPILLARY_TRUST_PROXY` unset: Railway puts the visitor's address in `X-Real-IP`, which the app
 doesn't read, so the sign-up limit is shared by all visitors.
 
-For images, set the four `R2_` variables. Or set `CAPILLARY_LOCAL_IMAGES=1`, attach a Railway Volume
+For images, create the bucket with `neon deploy` (declared in `neon.ts`) and set `AWS_ENDPOINT_URL_S3`,
+`AWS_REGION`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, using a key made with
+`neon credentials create --scope storage:read --scope storage:write`. Or set `CAPILLARY_LOCAL_IMAGES=1`, attach a Railway Volume
 at `/data`, and set `RAILWAY_RUN_UID=0`, since the image's own user can't write to a volume.
 
 ### Moving from files

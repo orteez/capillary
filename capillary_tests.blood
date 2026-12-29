@@ -145,7 +145,7 @@ priv fn test_site(subdomains: bool) -> Site {
         secure_cookie: true,
         assets: "static",
         contact: "",
-        local_images: false,
+        image_host: "Cloudflare",
     }
 }
 
@@ -638,9 +638,10 @@ test "without a bucket, images are kept in the data folder and served from here"
 }
 
 test "the privacy page says where images are kept" {
-    assert privacy_page("", false).contains("Cloudflare R2")
-    assert !privacy_page("", true).contains("Cloudflare")
-    assert privacy_page("", true).contains("kept on the server")
+    assert privacy_page("", image_host("https://br-a.storage.c-1.us-east-2.aws.neon.tech")).contains("served by Neon")
+    assert privacy_page("", image_host("https://a.r2.cloudflarestorage.com")).contains("served by Cloudflare")
+    assert !privacy_page("", "").contains("Cloudflare")
+    assert privacy_page("", "").contains("kept on the server")
 }
 
 test "a writer removes an image nothing uses, and only then" {
@@ -753,4 +754,11 @@ test "the editor is given the other published posts to link to" {
     assert targets(blog, "/@ada", a).is_empty()
     let found = targets(blog, "/@ada", b)
     assert found.len() == 1 && found[0].url == "/@ada/first"
+}
+
+test "a database address loses channel_binding and keeps the rest" {
+    assert without_channel_binding("postgresql://u:p@h/db?sslmode=require&channel_binding=require") == "postgresql://u:p@h/db?sslmode=require"
+    assert without_channel_binding("postgresql://u:p@h/db?channel_binding=require&sslmode=require") == "postgresql://u:p@h/db?sslmode=require"
+    assert without_channel_binding("postgresql://u:p@h/db?channel_binding=require") == "postgresql://u:p@h/db"
+    assert without_channel_binding("postgresql://u:p@h/db") == "postgresql://u:p@h/db"
 }
