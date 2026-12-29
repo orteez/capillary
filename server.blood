@@ -111,6 +111,8 @@ const UPLOAD: u32 = 36
 // Public, like the pages that show it.
 const MEDIA: u32 = 37
 const CONTINUE: u32 = 38
+/// The editor's offline script, which must be served from the top to cover `/write`.
+const WORKER: u32 = 39
 
 fn new_attempts() -> std.sync.Shared<std.sync.Mutex<Vec<Attempt>>> {
     std.sync.Shared.new_mutex<Vec<Attempt>>([])
@@ -208,7 +210,7 @@ fn asset(site: Site, name: str) -> http.Response needs { std.sys.Fs } {
     let kind = match name {
         "style.css" | "write.css" | "theme-blood.css" => "text/css; charset=utf-8"
         "anton.woff2" | "plex-mono-400.woff2" | "plex-mono-700.woff2" => "font/woff2"
-        "editor.js" | "edit.js" | "sync.js" | "signup.js" => "text/javascript; charset=utf-8"
+        "editor.js" | "edit.js" | "sync.js" | "signup.js" | "list.js" | "sw.js" => "text/javascript; charset=utf-8"
         "icon.svg" => "image/svg+xml"
         "site.webmanifest" => "application/manifest+json"
         "apple-touch-icon.png" | "icon-192.png" | "icon-512.png" | "og.png" => "image/png"
@@ -558,6 +560,7 @@ fn answer(config: Site, attempts: std.sync.Shared<std.sync.Mutex<Vec<Attempt>>>,
     }
 
     // The site itself.
+    if route == WORKER { return asset(config, "sw.js") }
     if route == HOME { return page_response(200, landing_page(session(config, req)?.is_some(), example_address(config), config.base_url)) }
     if route == ASSET { return asset(config, req.param(0) ?? "") }
     if route == MEDIA {
@@ -789,6 +792,7 @@ pub layer App(move site: Site): http.App needs { Store, Blobs, std.sys.Clock, st
         b.add(.Get, "/feed.xml", FEED)?
         b.add(.Get, "/{slug}", POST)?
         b.add(.Get, "/static/{name}", ASSET)?
+        b.add(.Get, "/sw.js", WORKER)?
         b.add(.Get, "/@{blog}", BLOG_HOME)?
         b.add(.Get, "/@{blog}/feed.xml", BLOG_FEED)?
         b.add(.Get, "/@{blog}/{slug}", BLOG_POST)?

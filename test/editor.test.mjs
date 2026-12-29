@@ -229,3 +229,24 @@ test('a save refused for being too frequent is tried again, not dropped', async 
   await editor.wait(2000)
   assert.equal(server.draft.body, 'two')
 })
+
+test('a page kept from before newer saves opens with what was saved last', async t => {
+  const server = fakeServer()
+  const stale = structuredClone(server.draft)
+  const newer = { ...stale, rev: 3, body: 'written since' }
+  const kept = new Map([['/saved/ada/1', JSON.stringify(newer)]])
+  Object.defineProperty(globalThis, 'caches', { configurable: true, value: { open: async () => ({
+    match: async key => kept.has(key) ? new Response(kept.get(key)) : undefined,
+    put: async (key, response) => { kept.set(key, await response.text()) },
+  }) } })
+  t.after(() => delete globalThis.caches)
+  server.draft = stale
+  const editor = await open(t, server)
+  assert.equal(editor.value('body'), 'written since')
+  server.draft = structuredClone(newer)
+  await editor.type('and more')
+  await editor.wait(900)
+  assert.equal(editor.conflict(), false)
+  assert.equal(server.draft.body, 'and more')
+  assert.match(kept.get('/saved/ada/1'), /and more/)
+})
