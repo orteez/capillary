@@ -171,7 +171,7 @@ fn asset(site: Site, name: str) -> http.Response needs { std.sys.Fs } {
     let kind = match name {
         "style.css" | "write.css" | "theme-blood.css" => "text/css; charset=utf-8"
         "anton.woff2" | "plex-mono-400.woff2" | "plex-mono-700.woff2" => "font/woff2"
-        "editor.js" | "edit.js" | "signup.js" => "text/javascript; charset=utf-8"
+        "editor.js" | "edit.js" | "sync.js" | "signup.js" => "text/javascript; charset=utf-8"
         "icon.svg" => "image/svg+xml"
         "site.webmanifest" => "application/manifest+json"
         "apple-touch-icon.png" | "icon-192.png" | "icon-512.png" | "og.png" => "image/png"
