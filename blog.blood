@@ -133,10 +133,30 @@ const PLAIN: [(str, str); 97] = [
     ("æ", "ae"), ("œ", "oe"), ("ß", "ss"), ("þ", "th"), ("’", ""), ("‘", ""),
 ]
 
-/// `title` in lowercase, with accents taken off Latin letters.
+/// Cyrillic and Greek, spelled in Latin letters.
+const SOUNDS: [(str, str); 80] = [
+    ("а", "a"), ("б", "b"), ("в", "v"), ("г", "g"), ("д", "d"), ("е", "e"), ("ё", "yo"),
+    ("ж", "zh"), ("з", "z"), ("и", "i"), ("й", "y"), ("к", "k"), ("л", "l"), ("м", "m"),
+    ("н", "n"), ("о", "o"), ("п", "p"), ("р", "r"), ("с", "s"), ("т", "t"), ("у", "u"),
+    ("ф", "f"), ("х", "kh"), ("ц", "ts"), ("ч", "ch"), ("ш", "sh"), ("щ", "shch"), ("ъ", ""),
+    ("ы", "y"), ("ь", ""), ("э", "e"), ("ю", "yu"), ("я", "ya"), ("є", "ye"), ("і", "i"),
+    ("ї", "yi"), ("ґ", "g"), ("ў", "u"), ("ј", "j"), ("љ", "lj"), ("њ", "nj"), ("ћ", "c"),
+    ("џ", "dz"), ("ђ", "dj"), ("α", "a"), ("β", "v"), ("γ", "g"), ("δ", "d"), ("ε", "e"),
+    ("ζ", "z"), ("η", "i"), ("θ", "th"), ("ι", "i"), ("κ", "k"), ("λ", "l"), ("μ", "m"),
+    ("ν", "n"), ("ξ", "x"), ("ο", "o"), ("π", "p"), ("ρ", "r"), ("σ", "s"), ("ς", "s"),
+    ("τ", "t"), ("υ", "y"), ("φ", "f"), ("χ", "ch"), ("ψ", "ps"), ("ω", "o"), ("ά", "a"),
+    ("έ", "e"), ("ή", "i"), ("ί", "i"), ("ό", "o"), ("ύ", "y"), ("ώ", "o"), ("ϊ", "i"),
+    ("ϋ", "y"), ("ΐ", "i"), ("ΰ", "y"),
+]
+
+/// `title` in lowercase, with accents taken off Latin letters, and Cyrillic and Greek
+/// spelled in Latin ones.
 fn unaccent(title: str) -> str {
     let low = std.text.lower(title)
     for pair in PLAIN {
+        if low.contains(pair.0) { low = low.replace(pair.0, pair.1) }
+    }
+    for pair in SOUNDS {
         if low.contains(pair.0) { low = low.replace(pair.0, pair.1) }
     }
     low

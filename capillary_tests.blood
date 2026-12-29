@@ -576,6 +576,14 @@ test "text is compressed for browsers that take it, and files aren't sent twice"
     }
 }
 
+test "titles in Cyrillic and Greek make readable addresses" {
+    assert slugify("Утро в лесу") == "utro-v-lesu"
+    assert slugify("ЩУКА и Ёж: объявление") == "shchuka-i-yozh-obyavlenie"
+    assert slugify("Καλημέρα, κόσμε") == "kalimera-kosme"
+    assert slugify("Київ і Ґанок") == "kiyiv-i-ganok"
+    assert slugify("朝の散歩") == ""
+}
+
 const GIF: str = "GIF89a-not-really-a-picture"
 
 test "a writer adds an image, readers see it, and it goes when the blog does" {
