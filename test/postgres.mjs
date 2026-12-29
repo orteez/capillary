@@ -1,0 +1,68 @@
+// Every Store operation, through the running app. `test/postgres.sh` starts it.
+import assert from 'node:assert/strict'
+
+const [base, pass] = process.argv.slice(2)
+const GIF = 'GIF89a\x01\x00\x01\x00\x00\x00\x00;'
+
+async function send(path, { cookie, form, json, raw, as, method } = {}) {
+  const headers = {}
+  if (cookie) headers.Cookie = cookie
+  if (as) headers['X-Capillary'] = as
+  let body = raw
+  if (form) { body = new URLSearchParams(form).toString(); headers['Content-Type'] = 'application/x-www-form-urlencoded' }
+  if (json) { body = JSON.stringify(json); headers['Content-Type'] = 'application/json' }
+  const res = await fetch(base + path, { method: method ?? (body === undefined ? 'GET' : 'POST'), headers, body, redirect: 'manual' })
+  return { status: res.status, text: await res.text(), cookie: res.headers.get('set-cookie')?.split(';')[0], location: res.headers.get('location') }
+}
+
+async function expect(status, path, options) {
+  const res = await send(path, options)
+  assert.equal(res.status, status, `${path}: ${res.text.slice(0, 200)}`)
+  return res
+}
+
+const signIn = async (name, password, status = 303) => (await expect(status, '/login', { form: { name, password } })).cookie
+
+if (pass === 'first') {
+  const owner = await signIn('owner', 'check-password')
+  const ada = (await expect(303, '/signup', { form: { name: 'ada', password: 'first-password', listed: '1' } })).cookie
+  await expect(409, '/signup', { form: { name: 'ada', password: 'another-password' } })
+  await expect(303, '/signup', { form: { name: 'bea', password: 'bea-password' } })
+  // Three blogs is the most this instance takes.
+  await expect(503, '/signup', { form: { name: 'cal', password: 'cal-password' } })
+
+  const as = 'ada'
+  await expect(303, '/write/new', { cookie: ada, method: 'POST' })
+  const post = { rev: 1, title: 'Walk', body: "It's a \"quoted\" \\ walk — été", slug: '', page: false, tags: ['walking'] }
+  await expect(200, '/api/posts/1', { cookie: ada, as, json: post })
+  await expect(409, '/api/posts/1', { cookie: ada, as, json: post })
+  await expect(200, '/api/posts/1/publish', { cookie: ada, as, json: {} })
+  assert.match((await expect(200, '/@ada/walk')).text, /été/)
+  assert.match((await expect(200, '/discover')).text, /Walk/)
+
+  const image = JSON.parse((await expect(200, '/api/images', { cookie: ada, as, raw: GIF })).text).url
+  await expect(200, '/api/images', { cookie: ada, as, raw: GIF })
+  const file = image.split('/').at(-1)
+  assert.match((await expect(200, '/write/images', { cookie: ada })).text, /1 of 200/)
+  await expect(303, '/write/images/delete', { cookie: ada, form: { file } })
+  assert.match((await expect(200, '/write/images', { cookie: ada })).text, /0 of 200/)
+  await expect(200, '/api/images', { cookie: ada, as, raw: GIF })
+
+  await expect(303, '/write/account/password', { cookie: ada, form: { current: 'first-password', password: 'second-password' } })
+  await signIn('ada', 'first-password', 401)
+
+  await expect(303, '/write/suspend', { cookie: owner, form: { name: 'bea' } })
+  await expect(404, '/@bea')
+  await expect(303, '/write/suspend', { cookie: owner, form: { name: 'bea' } })
+  await expect(200, '/@bea')
+} else {
+  const ada = await signIn('ada', 'second-password')
+  assert.match((await expect(200, '/@ada/walk')).text, /quoted/)
+  assert.match((await expect(200, '/write/images', { cookie: ada })).text, /1 of 200/)
+  assert.match((await expect(200, '/write/account/export', { cookie: ada })).text, /walking/)
+  await expect(303, '/write/account/delete', { cookie: ada, form: { current: 'second-password' } })
+  await expect(404, '/@ada')
+  // Its place is free again.
+  await expect(303, '/signup', { form: { name: 'cal', password: 'cal-password' } })
+}
+console.log(`postgres ${pass}: ok`)
