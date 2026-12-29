@@ -25,7 +25,6 @@ COPY --from=build /out/capillary ./
 COPY static static
 ENV CAPILLARY_HOST=0.0.0.0 CAPILLARY_DATA=/data PORT=8080
 USER capillary
-VOLUME /data
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=4s --start-period=5s CMD curl -fsS -o /dev/null "http://127.0.0.1:${PORT}/"
 CMD ["./capillary"]
