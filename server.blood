@@ -57,6 +57,8 @@ struct Attempt { key: str, since: i64, count: u64 }
 const SESSION_SECS: i64 = 2_592_000
 const WINDOW_SECS: i64 = 600
 const MAX_FAILURES: u64 = 10
+/// Failed sign-ins from one address, whatever names it tries.
+const MAX_ADDRESS_FAILURES: u64 = 30
 const MAX_SIGNUPS: u64 = 5
 const TRACKED: u64 = 2_000
 const COOKIE: str = "capillary"
@@ -114,10 +116,33 @@ fn allow(mut attempts: Vec<Attempt>, key: str, limit: u64, now: i64) -> bool {
         attempts[i].count += 1
         return true
     }
-    // Forget everyone rather than grow without end.
-    if attempts.len() >= TRACKED { attempts.clear() }
-    attempts.push(Attempt { key: key.clone(), since: now, count: 1 })
+    let next = Attempt { key: key.clone(), since: now, count: 1 }
+    if attempts.len() < TRACKED {
+        attempts.push(next)
+        return true
+    }
+    // Full. Make room by forgetting one: whoever is furthest from their limit, the oldest
+    // first, so that a flood of new keys can't unlock anyone.
+    let out: u64 = 0
+    let least = std.u64.MAX
+    let oldest: i64 = now
+    for i in 0..attempts.len() {
+        let weight = if now - attempts[i].since > WINDOW_SECS { 0 } else { attempts[i].count }
+        if weight < least || (weight == least && attempts[i].since < oldest) {
+            out = i
+            least = weight
+            oldest = attempts[i].since
+        }
+    }
+    attempts[out] = next
     true
+}
+
+/// Takes back one attempt that turned out to be fine.
+fn refund(mut attempts: Vec<Attempt>, key: str) {
+    for i in 0..attempts.len() {
+        if attempts[i].key == key && attempts[i].count > 0 { attempts[i].count -= 1 }
+    }
 }
 
 fn forgive(mut attempts: Vec<Attempt>, key: str) {
@@ -175,7 +200,7 @@ fn asset(site: Site, name: str) -> http.Response needs { std.sys.Fs } {
     let kind = match name {
         "style.css" | "write.css" | "theme-blood.css" => "text/css; charset=utf-8"
         "anton.woff2" | "plex-mono-400.woff2" | "plex-mono-700.woff2" => "font/woff2"
-        "editor.js" | "edit.js" | "signup.js" => "text/javascript; charset=utf-8"
+        "editor.js" | "edit.js" | "sync.js" | "signup.js" => "text/javascript; charset=utf-8"
         "icon.svg" => "image/svg+xml"
         "site.webmanifest" => "application/manifest+json"
         "apple-touch-icon.png" | "icon-192.png" | "icon-512.png" | "og.png" => "image/png"
@@ -530,14 +555,28 @@ pub layer App(move site: Site): http.App needs { Store, std.sys.Clock, std.sys.F
             let form = http.Form.parse(body_text(req))
             let name = std.text.ascii_lower_str(field(form, "name").trim())
             let password = field(form, "password")
-            let who = "login ${visitor(config, req)} $name"
+            let address = visitor(config, req)
+            let from = "login-from $address"
+            let who = "login $address $name"
             let now = now_secs()
-            if !std.sync.Shared.with_mutex(attempts, { mut a => allow(mut a, who, MAX_FAILURES, now) }) {
-                return page_response(429, login_page("Too many tries. Wait ten minutes.", name))
+            let slow = "Too many tries. Wait ten minutes."
+            // Without a proxy to name them, every visitor looks the same, and a shared limit
+            // would let one of them shut out the rest.
+            if config.trust_proxy && !std.sync.Shared.with_mutex(attempts, { mut a => allow(mut a, from, MAX_ADDRESS_FAILURES, now) }) {
+                return page_response(429, login_page(slow, name))
             }
-            if password.len() <= 200 && open_account(name) is .Some(account) && account.accepts(password) {
-                std.sync.Shared.with_mutex(attempts, { mut a => forgive(mut a, who) })
-                return sign_in(config, account, "/write")
+            // No account can have any other name, so there is nothing to guess or to remember.
+            if is_name(name) {
+                if !std.sync.Shared.with_mutex(attempts, { mut a => allow(mut a, who, MAX_FAILURES, now) }) {
+                    return page_response(429, login_page(slow, name))
+                }
+                if password.len() <= 200 && open_account(name) is .Some(account) && account.accepts(password) {
+                    std.sync.Shared.with_mutex(attempts, { mut a =>
+                        forgive(mut a, who)
+                        refund(mut a, from)
+                    })
+                    return sign_in(config, account, "/write")
+                }
             }
             return page_response(401, login_page("That name or password isn't right.", name))
         }

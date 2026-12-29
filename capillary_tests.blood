@@ -190,6 +190,30 @@ test "too many wrong passwords close the door for one visitor, not for all" {
     }
 }
 
+test "a flood of new names doesn't unlock anyone" {
+    let seen: Vec<Attempt> = []
+    for _ in 0..10 { assert allow(mut seen, "ada", 10, 0) }
+    assert !allow(mut seen, "ada", 10, 0)
+    for i in 0..TRACKED + 100 { let _ = allow(mut seen, "new $i", 10, 1) }
+    assert seen.len() == TRACKED
+    assert !allow(mut seen, "ada", 10, 1)
+    // Once the wait is over, the lock goes as usual.
+    assert allow(mut seen, "ada", 10, WINDOW_SECS + 1)
+}
+
+test "one address can't keep guessing under different names" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, std.sys.Stdio.Null, App(test_site(false)) } {
+        let _ada = joined("ada")
+        let guesser = as_api(FORM, "x")
+        guesser.push("X-Forwarded-For: 10.0.0.9\r\n")
+        // Signing in properly doesn't use up the allowance.
+        for _ in 0..40 { assert http.call(.Post, "/login", guesser, "name=ada&password=correct+horse").status == 303 }
+        for i in 0..30 { assert http.call(.Post, "/login", guesser, "name=no$i&password=nope+nope").status == 401 }
+        assert http.call(.Post, "/login", guesser, "name=ada&password=correct+horse").status == 429
+        assert http.call(.Post, "/login", FORM, "name=ada&password=correct+horse").status == 303
+    }
+}
+
 priv fn body_of(response: http.Response) -> str {
     std.text.from_utf8_lossy(response.body.as_bytes())
 }
@@ -243,6 +267,13 @@ test "the pages a public site needs are there" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, App(test_site(false)) } {
         for path in ["/privacy", "/terms", "/robots.txt", "/"] { assert http.call(.Get, path).status == 200 }
         assert body_of(http.call(.Get, "/")).contains("og:image")
+        assert body_of(http.call(.Get, "/")).contains("v$VERSION")
+        // Every script the editor loads has to be on the list of files served.
+        std.sys.Fs.make_dir_all("static") catch { _ => assert false }
+        for name in ["editor.js", "edit.js", "sync.js"] {
+            std.sys.write_text("static/$name", "// $name") catch { _ => assert false }
+            assert http.call(.Get, "/static/$name").status == 200
+        }
     }
 }
 

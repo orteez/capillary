@@ -1,4 +1,5 @@
 import * as md from './edit.js'
+import { mark, matches } from './sync.js'
 
 const $ = id => document.getElementById(id)
 const title = $('title'), body = $('body'), slug = $('slug'), page = $('page'), tags = $('tags')
@@ -11,6 +12,9 @@ let rev = server.rev       // the server revision this copy started from
 let dirty = false          // typed since the server last had it
 let conflict = null        // the server's copy, while the writer chooses
 let flags = server
+let ours = [mark(server)]  // what the server may hold that came from this phone
+let failures = 0           // saves in a row that didn't get through
+const MAX_OURS = 50
 
 const splitTags = () => tags.value.split(/[,#]/).map(t => t.trim()).filter(Boolean)
 const fields = () => ({ title: title.value, body: body.value, slug: slug.value.trim(), page: page.checked, tags: splitTags() })
@@ -28,10 +32,16 @@ function show(draft) {
 
 const store = {
   get() { try { return JSON.parse(localStorage.getItem(key)) } catch { return null } },
-  set(value) { try { localStorage.setItem(key, JSON.stringify(value)) } catch { /* full or private */ } },
+  set(value) { try { localStorage.setItem(key, JSON.stringify(value)); return true } catch { return false } /* full or private */ },
   drop() { try { localStorage.removeItem(key) } catch { /* private */ } },
 }
-const keep = () => dirty ? store.set({ rev, ...fields() }) : store.drop()
+// False if there is writing that neither the server nor this phone holds.
+function keep() {
+  if (dirty) return store.set({ rev, ours, ...fields() })
+  store.drop()
+  return true
+}
+const unkept = 'Not saved anywhere yet. Keep this page open.'
 
 let localTimer, serverTimer, sending = null
 
@@ -55,9 +65,14 @@ async function post(path, data, options = {}) {
     ...options,
   })
   if (res.status === 401) {
-    keep()
-    say('Signed out. Saved on this phone.')
-    notice('Sign in again to keep saving.', ['Sign in', () => location.assign('/login')])
+    if (keep()) {
+      say('Signed out. Saved on this phone.')
+      notice('Sign in again to keep saving.', ['Sign in', () => location.assign('/login')])
+    } else {
+      // Leaving this page would lose the writing, so sign in beside it.
+      say(unkept)
+      notice('Sign in again to keep saving.', ['Sign in in a new tab', () => window.open('/login', '_blank')])
+    }
     throw new Error('signed out')
   }
   return res
@@ -69,13 +84,28 @@ function save() {
   if (sending) return sending.then(save)
   if (!dirty || conflict) return Promise.resolve(!dirty)
   const sent = fields()
-  sending = (async () => {
+  const sentMark = mark(sent)
+  if (!ours.some(o => o.print === sentMark.print && o.slug === sentMark.slug)) {
+    // The first is what the server last confirmed, so it stays.
+    if (ours.length >= MAX_OURS) ours.splice(1, 1)
+    ours.push(sentMark)
+    keep()
+  }
+  let again = false
+  const attempt = async () => {
     try {
       // `keepalive` lets a save outlive the page, but only for small bodies.
       const small = new Blob([JSON.stringify(sent)]).size < 60_000
       const res = await post(`/api/posts/${id}`, { rev, ...sent }, { keepalive: small })
       const reply = await res.json().catch(() => ({}))
-      if (res.status === 409) return clash(reply.draft)
+      if (res.status === 409) {
+        if (!ours.some(o => matches(reply.draft, o))) return clash(reply.draft)
+        // It's our own writing: an earlier answer was lost on the way. Carry on from there.
+        adopt(reply.draft)
+        again = dirty
+        return !dirty
+      }
+      if (res.status >= 500 || (res.ok && reply.rev === undefined)) return retry()
       if (!res.ok) {
         say('Not saved')
         notice(reply.error ?? 'The server did not accept the save.')
@@ -83,6 +113,8 @@ function save() {
       }
       rev = reply.rev
       flags = reply
+      ours = [mark(reply)]
+      failures = 0
       dirty = JSON.stringify(fields()) !== JSON.stringify(sent)
       keep()
       hideNotice()
@@ -91,22 +123,44 @@ function save() {
       if (dirty) serverTimer = setTimeout(save, 900)
       return true
     } catch (error) {
-      if (error.message !== 'signed out') say('Offline. Saved on this phone.')
-      return false
-    } finally {
-      sending = null
+      return error.message === 'signed out' ? false : retry()
     }
-  })()
+  }
+  sending = attempt().then(saved => {
+    sending = null
+    return again ? save() : saved
+  })
   return sending
+}
+
+// Takes the server's revision, when what it holds came from here.
+function adopt(theirs) {
+  rev = theirs.rev
+  flags = theirs
+  if (!slug.value.trim()) slug.value = theirs.slug
+  ours = [mark(theirs)]
+  failures = 0
+  dirty = !matches(fields(), mark(theirs))
+  keep()
+  hideNotice()
+  say(dirty ? '…' : 'Saved')
+  actions()
+}
+
+// Tries again by itself, waiting longer each time, up to half a minute.
+function retry() {
+  say(keep() ? 'Offline. Saved on this phone.' : unkept)
+  clearTimeout(serverTimer)
+  serverTimer = setTimeout(save, Math.min(30_000, 2000 * 2 ** failures++))
+  return false
 }
 
 function clash(theirs) {
   conflict = theirs
-  keep()
-  say('Not saved')
+  say(keep() ? 'Not saved' : unkept)
   notice('This post was also changed somewhere else.',
-    ['Keep mine', () => { rev = theirs.rev; conflict = null; hideNotice(); changed() }],
-    ['Use theirs', () => { rev = theirs.rev; flags = theirs; conflict = null; dirty = false; store.drop(); show(theirs); hideNotice(); say('Saved'); actions() }])
+    ['Keep mine', () => { rev = theirs.rev; ours = [mark(theirs)]; conflict = null; hideNotice(); changed() }],
+    ['Use theirs', () => { rev = theirs.rev; ours = [mark(theirs)]; flags = theirs; conflict = null; dirty = false; store.drop(); show(theirs); hideNotice(); say('Saved'); actions() }])
   return false
 }
 
@@ -444,16 +498,27 @@ view?.addEventListener('scroll', fit)
 addEventListener('online', save)
 addEventListener('pagehide', () => { keep(); save() })
 document.addEventListener('visibilitychange', () => { if (document.hidden) { keep(); save() } })
-addEventListener('beforeunload', () => keep())
+// Ask before closing only when closing would lose something.
+addEventListener('beforeunload', e => { if (!keep()) e.preventDefault() })
 
 // --- Opening ---
 
 show(server)
 const mine = store.get()
-if (mine && JSON.stringify([mine.title, mine.body, mine.slug, mine.page, mine.tags ?? []]) !== JSON.stringify([server.title, server.body, server.slug, server.page, server.tags])) {
+if (mine && !(mine.slug === server.slug && matches(mine, mark(server)))) {
   show(mine)
   dirty = true
-  if (mine.rev === server.rev) { say('Restored from this phone'); save() } else clash(server)
+  const sent = mine.ours ?? []
+  if (mine.rev === server.rev || sent.some(o => matches(server, o))) {
+    // Either nothing has changed there, or what changed it was sent from here.
+    rev = server.rev
+    if (!slug.value) slug.value = server.slug
+    say('Restored from this phone')
+    save()
+  } else {
+    ours = [...ours, ...sent]
+    clash(server)
+  }
 } else {
   store.drop()
   say('Saved')
