@@ -1,7 +1,7 @@
 namespace capillary
 
 /// Shown in the footer. Keep it the same as `version` in `package.blood`.
-pub const VERSION: str = "0.1.20"
+pub const VERSION: str = "0.1.21"
 
 fn esc(s: str) -> str { html.escape_text(s) }
 
@@ -173,7 +173,7 @@ fn contact_line(contact: str) -> str {
 
 pub fn privacy_page(contact: str, local_images: bool) -> str {
     let images = if local_images { "Images are kept on the server that runs this site." } else { "Images are kept in and served from Cloudflare R2, so Cloudflare sees your visit when one loads." }
-    site_page("Privacy", "", "<h1>Privacy</h1><h2>What is stored</h2><p>Your blog name, salted hashes of your password and recovery code, your posts and drafts, the images you upload, and your blog's settings. No email address is asked for.</p><h2>Cookies and tracking</h2><p>One cookie keeps you signed in, for up to 30 days. There are no analytics, advertising or tracking scripts.</p><h2>On your device</h2><p>The editor keeps a copy of unsaved writing in your browser until the server has it.</p><h2>Visitor addresses</h2><p>Network addresses are held in memory for a few minutes to limit repeated sign-in attempts. The network and proxy in front of this site may keep their own logs.</p><h2>Images in posts</h2><p>An uploaded image is public while a published post, page or home text uses it. Otherwise only you can see it, signed in. It stays stored until you remove it or delete the blog. $images The editor removes a photo\'s location and camera details before sending it; animated GIFs are sent as they are. Linked images are loaded from wherever the writer linked them, so that host sees your visit.</p><h2>Leaving</h2><p>Under Account you can download everything you wrote and delete your blog, images included. Copies may remain in backups for a while.</p><h2>Questions</h2><p>${contact_line(contact)}</p>")
+    site_page("Privacy", "", "<h1>Privacy</h1><h2>What is stored</h2><p>Your blog name, salted hashes of your password and recovery code, your posts and drafts, the images you upload, and your blog's settings. No email address is asked for.</p><h2>Cookies and tracking</h2><p>One cookie keeps you signed in, for up to 30 days. There are no analytics, advertising or tracking scripts.</p><h2>On your device</h2><p>The editor keeps a copy of unsaved writing in your browser until the server has it.</p><h2>Visitor addresses</h2><p>Network addresses are held in memory for a few minutes to limit repeated sign-in attempts. The network and proxy in front of this site may keep their own logs.</p><h2>Images in posts</h2><p>An uploaded image is public while a published post, page or home text uses it. Otherwise only you can see it, signed in. It stays stored until you remove it or delete the blog. $images The editor removes a photo\'s location and camera details before sending it; animated GIFs are sent as they are. Linked images are loaded from wherever the writer linked them, so that host sees your visit.</p><h2>Leaving</h2><p>Under Account you can download everything you wrote and delete your blog, images included. Copies may remain in backups for a while. The deleted blog's name stays reserved, so nobody else can take it.</p><h2>Questions</h2><p>${contact_line(contact)}</p>")
 }
 
 pub fn terms_page(contact: str) -> str {
@@ -209,7 +209,7 @@ pub fn account_page(name: str, is_owner: bool, message: str, saved: bool) -> str
     } else {
         out.push("<h2>Change password</h2><form method=\"post\" action=\"/write/account/password\"><label>Current password<input type=\"password\" name=\"current\" autocomplete=\"current-password\" required></label><label>New password<input type=\"password\" name=\"password\" minlength=\"8\" autocomplete=\"new-password\" required></label><button class=\"primary\">Change password</button></form>")
         out.push("<h2>Recovery code</h2><p class=\"hint\">Lets you set a new password if you forget this one. Making a new code cancels the old one.</p><form method=\"post\" action=\"/write/account/recovery\"><label>Current password<input type=\"password\" name=\"current\" autocomplete=\"current-password\" required></label><button>Make a new code</button></form>")
-        out.push("<h2>Delete your blog</h2><details><summary>Delete this blog for good</summary><form method=\"post\" action=\"/write/account/delete\"><p>Every post and draft is removed. This can't be undone.</p><label>Your password<input type=\"password\" name=\"current\" autocomplete=\"current-password\" required></label><button class=\"danger\">Delete my blog</button></form></details>")
+        out.push("<h2>Delete your blog</h2><details><summary>Delete this blog for good</summary><form method=\"post\" action=\"/write/account/delete\"><p>Every post and draft is removed, and the name can't be used again. This can't be undone.</p><label>Your password<input type=\"password\" name=\"current\" autocomplete=\"current-password\" required></label><button class=\"danger\">Delete my blog</button></form></details>")
     }
     site_page("Account", "narrow", out)
 }

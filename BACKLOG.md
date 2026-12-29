@@ -31,10 +31,10 @@ measurements in [PERFORMANCE.md](PERFORMANCE.md), and what counts as success in
 - [x] A way back in after a forgotten password (a recovery code)
 - [x] Limits against abuse of open sign-up (saves, uploads, Discover listing)
 - [x] A security review, and its fixes ([docs/security-review.md](docs/security-review.md))
+- [x] A deleted blog's name stays reserved
 
 ## Needs a person
 
-- Say whether a deleted blog's name should stay reserved.
 - Try the editor on a real phone: type, go offline, type more, reconnect, add a photo.
 - Say where the public site will run and under what domain; a tailnet address can't be public.
 - Say who readers and writers report problems to (`CAPILLARY_CONTACT`).
