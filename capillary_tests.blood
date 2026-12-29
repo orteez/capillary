@@ -438,6 +438,28 @@ test "the privacy page says where images are kept" {
     assert privacy_page("", true).contains("kept on the server")
 }
 
+test "a writer removes an image nothing uses, and only then" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, Blobs.Memory, std.sys.Stdio.Null, App(test_site(false)) } {
+        let ada = joined("ada")
+        assert http.call(.Post, "/api/images", as_api(ada, "ada"), GIF).status == 200
+        let file = image_name(std.bytes.of_str(GIF), "gif")
+        let drop = "file=$file"
+        // A draft counts as using it.
+        assert http.call(.Post, "/write/new", ada).status == 303
+        let using = "{\"rev\":1,\"title\":\"Pic\",\"body\":\"![](/media/ada/$file)\",\"slug\":\"\",\"page\":false}"
+        assert http.call(.Post, "/api/posts/1", as_api(ada, "ada"), using).status == 200
+        assert http.call(.Post, "/write/images/delete", ada, drop).status == 409
+        // Nobody else can remove it.
+        let bob = joined("bob")
+        assert http.call(.Post, "/write/images/delete", bob, drop).status == 303
+        assert body_of(http.call(.Get, "/write/images", ada)).contains("Used in “Pic”")
+        let unused = "{\"rev\":2,\"title\":\"Pic\",\"body\":\"\",\"slug\":\"\",\"page\":false}"
+        assert http.call(.Post, "/api/posts/1", as_api(ada, "ada"), unused).status == 200
+        assert http.call(.Post, "/write/images/delete", ada, drop).status == 303
+        assert !body_of(http.call(.Get, "/write/images", ada)).contains(file)
+    }
+}
+
 test "links into the bucket are signed the way S3 expects" {
     // The worked example from Amazon's Signature Version 4 documentation.
     let bucket = Bucket { endpoint: "https://examplebucket.s3.amazonaws.com", bucket: "examplebucket", zone: "us-east-1", key_id: "AKIAIOSFODNN7EXAMPLE", secret: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" }

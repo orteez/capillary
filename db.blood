@@ -153,6 +153,10 @@ pub layer Store.Postgres(move config: pg.Config): Store needs { std.sys.Net, std
         if !writer.is_empty() { fail StoreError.Full }
     }
 
+    fn remove_image(name: str, file: str) fails { Down } {
+        let _ = std.sync.Shared.with_mutex(idle, { mut c => rows(server, mut c, "DELETE FROM images WHERE owner = $1 AND file = $2", [pg.Param.text(name), pg.Param.text(file)])? })
+    }
+
     fn images(name: str) -> Vec<str> fails { Down } {
         std.sync.Shared.with_mutex(idle, { mut c => rows(server, mut c, "SELECT file FROM images WHERE owner = $1 ORDER BY file", [pg.Param.text(name)])? })
     }

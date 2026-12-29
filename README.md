@@ -162,8 +162,7 @@ holds up everyone.
 
 ## Not yet
 
-Resetting a forgotten password (there is no email), custom domains, removing a single uploaded image,
-images in the JSON download, opening the editor with no connection (no service worker), custom themes, search of post
+Resetting a forgotten password (there is no email), custom domains, images in the JSON download, opening the editor with no connection (no service worker), custom themes, search of post
 text, importing an export.
 
 ## Later: AI

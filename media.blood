@@ -45,6 +45,16 @@ pub fn image_type(name: str) -> str {
     if name.ends_with(".png") { "image/png" } else if name.ends_with(".gif") { "image/gif" } else { "image/jpeg" }
 }
 
+/// Where the writer still uses an image, in a draft or in what readers see, if anywhere.
+pub fn image_use(blog: Blog, file: str) -> Option<str> {
+    if blog.intro.contains(file) { return .Some("your home page text") }
+    for p in blog.posts {
+        let used = p.body.contains(file) || (p.live is .Some(live) && live.body.contains(file))
+        if used { return .Some(if p.title.is_empty() { "an untitled post" } else { "“${p.title}”" }) }
+    }
+    .None
+}
+
 /// Whether readers can see it: something published, or the home page text, uses it.
 pub fn is_published_image(blog: Blog, file: str) -> bool {
     if blog.intro.contains(file) { return true }

@@ -32,6 +32,7 @@ pub service Store {
     /// Notes an image for a writer who exists. `limit` is how many they may hold.
     fn add_image(name: str, file: str, limit: u64) fails { StoreError, Down }
     fn images(name: str) -> Vec<str> fails { Down }
+    fn remove_image(name: str, file: str) fails { Down }
 }
 
 fn position(accounts: Vec<Account>, name: str) -> Option<u64> {
@@ -157,4 +158,14 @@ pub layer Store.Memory: Store {
     }
 
     fn images(name: str) -> Vec<str> { std.sync.Shared.with_mutex(pictures, { p => files_of(p, name) }) }
+
+    fn remove_image(name: str, file: str) {
+        std.sync.Shared.with_mutex(pictures, { mut p =>
+            let kept: Vec<Picture> = []
+            for x in p {
+                if x.owner != name || x.file != file { kept.push(Picture { owner: x.owner.clone(), file: x.file.clone() }) }
+            }
+            p = kept
+        })
+    }
 }
