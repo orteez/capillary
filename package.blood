@@ -1,6 +1,6 @@
 Package {
     name: "capillary"
-    version: "0.1.8"
+    version: "0.1.9"
     entry: "capillary.main"
     deps: [
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }

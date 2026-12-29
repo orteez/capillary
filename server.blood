@@ -323,7 +323,7 @@ struct Uploaded { url: str }
 struct Refused { error: str }
 
 /// Takes the image itself as the request body and answers with its address.
-fn upload(name: str, req: http.Request) -> http.Response needs { Store, Blobs } fails { Down } {
+fn upload(name: str, req: http.Request) -> http.Response needs { std.sys.Stdio, Store, Blobs } fails { Down } {
     let size = req.body_bytes().len
     if size > MAX_IMAGE { return http.Response.json(413, Refused { error: "That image is too big." }) }
     let .Some(kind) = image_kind(req.body_bytes()) else { return http.Response.json(415, Refused { error: "Only JPEG, PNG and GIF images can be added." }) }
@@ -341,7 +341,10 @@ fn upload(name: str, req: http.Request) -> http.Response needs { Store, Blobs } 
     } catch {
         StoreError.Full => (409, "This blog has as many images as it can hold.")
         StoreError.Taken => (409, "That image couldn't be added.")
-        Down => (503, "The server couldn't save that image.")
+        Down { why } => {
+            std.sys.Stdio.eprintln("capillary: upload for $name: $why")
+            (503, "The server couldn't save that image.")
+        }
     }
     if status != 200 { return http.Response.json(status, Refused { error: message }) }
     http.Response.json(200, made)
@@ -357,7 +360,7 @@ fn find_draft(site: Site, name: str, id: u64) -> Option<Draft> needs { Store } f
 }
 
 /// Runs a change on behalf of the editor and answers with the draft as it now stands.
-fn change_draft(site: Site, name: str, id: u64, change: Change) -> http.Response needs { Store, std.sys.Clock } fails { Down } {
+fn change_draft(site: Site, name: str, id: u64, change: Change) -> http.Response needs { std.sys.Stdio, Store, std.sys.Clock } fails { Down } {
     let (status, message): (u16, str) = try {
         Store.apply(name, change, now_secs())?
         (200, "")
@@ -367,7 +370,10 @@ fn change_draft(site: Site, name: str, id: u64, change: Change) -> http.Response
         EditError.BadSlug => (422, "The address can use a-z, 0-9 and dashes.")
         EditError.SlugTaken => (422, "Another post already has that address.")
         EditError.TooBig => (413, "This post is too long.")
-        Down => (503, "The server couldn't save just now.")
+        Down { why } => {
+            std.sys.Stdio.eprintln("capillary: save for $name: $why")
+            (503, "The server couldn't save just now.")
+        }
     }
     let draft = find_draft(site, name, id)?
     if status == 200 {
@@ -383,7 +389,7 @@ struct SaveBody { rev: u64, title: str, body: str, slug: str, page: bool, tags: 
 @derive(std.Json)
 struct PreviewBody { body: str }
 
-fn save(site: Site, name: str, req: http.Request) -> http.Response needs { Store, std.sys.Clock } fails { Down } {
+fn save(site: Site, name: str, req: http.Request) -> http.Response needs { std.sys.Stdio, Store, std.sys.Clock } fails { Down } {
     let sent = std.json.decode<SaveBody>(body_text(req)) catch { _ => return http.Response.status(400) }
     let id = path_id(req)
     change_draft(site, name, id, .Save { id, rev: sent.rev, title: sent.title.clone(), body: sent.body.clone(), slug: sent.slug.clone(), page: sent.page, tags: sent.tags.clone() })?
@@ -460,7 +466,7 @@ fn change_account(site: Site, account: Account, req: http.Request, closing: bool
     sign_in(site, next, "/write/account?saved=1")
 }
 
-fn answer(config: Site, attempts: std.sync.Shared<std.sync.Mutex<Vec<Attempt>>>, req: http.Request) -> http.Response needs { Store, Blobs, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { Down } {
+fn answer(config: Site, attempts: std.sync.Shared<std.sync.Mutex<Vec<Attempt>>>, req: http.Request) -> http.Response needs { std.sys.Stdio, Store, Blobs, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { Down } {
     let route = req.route_id()
 
     // A blog's subdomain serves readers and nothing else.

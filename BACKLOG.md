@@ -4,7 +4,6 @@ Worked through in order, one pull request each. The reasons are in [REVIEW.md](R
 measurements in [PERFORMANCE.md](PERFORMANCE.md), and what counts as success in
 [docs/goals.md](docs/goals.md).
 
-- [ ] A time limit on database queries, and failed saves and uploads logged
 - [ ] A limit on a whole blog's size, so that no allowed blog fails to save
 - [ ] CI tests against a real Postgres
 - [ ] Posts in their own table (also settles old links, the size limit and Discover's cost)
@@ -26,6 +25,7 @@ measurements in [PERFORMANCE.md](PERFORMANCE.md), and what counts as success in
 - [x] Accented titles make readable addresses
 - [x] Old links keep working when a post's address changes
 - [x] Remove single images
+- [x] A time limit on database queries, and failed saves and uploads logged
 
 ## Needs a person
 
