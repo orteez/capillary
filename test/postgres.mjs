@@ -102,7 +102,10 @@ if (pass === 'first') {
   assert.match((await expect(200, '/write/account/export', { cookie: ada })).text, /walking/)
   await expect(303, '/write/account/delete', { cookie: ada, form: { current: 'second-password' } })
   await expect(404, '/@ada')
+  // Its name stays taken, so nobody can pose as the writer who left.
+  assert.match((await expect(409, '/signup', { form: { name: 'ada', password: 'someone-else' } })).text, /That name is taken/)
   // Its place is free again.
   await expect(200, '/signup', { form: { name: 'cal', password: 'cal-password' } })
+  // There is room now, but not under the name that was closed.
 }
 console.log(`postgres ${pass}: ok`)

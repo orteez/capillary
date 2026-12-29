@@ -541,6 +541,17 @@ test "a feed carries only the newest posts" {
     assert out.contains("/p25<") && out.contains("/p6<") && !out.contains("/p5<")
 }
 
+test "a deleted blog's name can't be taken by someone else" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, Blobs.Memory, std.sys.Stdio.Null, App(test_site(false)) } {
+        let ada = joined("ada")
+        assert http.call(.Post, "/write/account/delete", ada, "current=correct+horse").status == 303
+        assert http.call(.Get, "/@ada").status == 404
+        let again = http.call(.Post, "/signup", FORM, "name=ada&password=someone+else")
+        assert again.status == 409 && body_of(again).contains("That name is taken.")
+        let other = joined("bob")
+    }
+}
+
 const GIF: str = "GIF89a-not-really-a-picture"
 
 test "a writer adds an image, readers see it, and it goes when the blog does" {

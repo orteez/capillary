@@ -12,11 +12,11 @@ the app's own code. The TLS, HTTP and database libraries, and the proxy in front
 
 ## Open
 
-No high findings.
+No high findings. One medium finding, that a deleted blog's name could be taken again, was fixed in
+0.1.21: the name now stays reserved.
 
 | Severity | Finding |
 |---|---|
-| Medium | A deleted blog's name can be taken again, so old links and feed subscribers then reach a stranger. Keeping names reserved is the usual answer; it is the owner's call. |
 | Low | Signing out clears the cookie but does not cancel it. A copied cookie works for up to 30 days, until the password changes. |
 | Low | The app sends no `Strict-Transport-Security` header; set it in the proxy of a public site. |
 | Low | Without `CAPILLARY_TRUST_PROXY`, someone can use up another writer's sign-in tries and lock them out for ten minutes. |

@@ -1,6 +1,6 @@
 namespace capillary
 
-const SCHEMA: str = "CREATE TABLE IF NOT EXISTS accounts (name text PRIMARY KEY, doc text NOT NULL); CREATE TABLE IF NOT EXISTS images (owner text NOT NULL REFERENCES accounts(name) ON DELETE CASCADE, file text NOT NULL, PRIMARY KEY (owner, file)); CREATE TABLE IF NOT EXISTS secrets (name text PRIMARY KEY, value text NOT NULL); CREATE TABLE IF NOT EXISTS posts (owner text NOT NULL REFERENCES accounts(name) ON DELETE CASCADE, id bigint NOT NULL, doc text NOT NULL, PRIMARY KEY (owner, id))"
+const SCHEMA: str = "CREATE TABLE IF NOT EXISTS accounts (name text PRIMARY KEY, doc text NOT NULL); CREATE TABLE IF NOT EXISTS images (owner text NOT NULL REFERENCES accounts(name) ON DELETE CASCADE, file text NOT NULL, PRIMARY KEY (owner, file)); CREATE TABLE IF NOT EXISTS secrets (name text PRIMARY KEY, value text NOT NULL); CREATE TABLE IF NOT EXISTS posts (owner text NOT NULL REFERENCES accounts(name) ON DELETE CASCADE, id bigint NOT NULL, doc text NOT NULL, PRIMARY KEY (owner, id)); CREATE TABLE IF NOT EXISTS closed_names (name text PRIMARY KEY)"
 
 /// What readers' lists need of each post, kept by Postgres itself beside the post:
 /// `card` is the published post without its text, and `live_slug` its address. A NUL
@@ -239,12 +239,12 @@ pub layer Store.Postgres(move config: pg.Config): Store needs { std.sys.Net, std
 
     fn create(account: Account, limit: u64) fails { StoreError, Down } {
         // Written whole, then split: an import that stops between the two loses nothing.
-        let made = std.sync.Shared.with_mutex(idle, { mut c => rows(server, mut c, "INSERT INTO accounts (name, doc) SELECT $1, $2 WHERE (SELECT count(*) FROM accounts) < $3::bigint ON CONFLICT DO NOTHING RETURNING name", [pg.Param.text(account.name), pg.Param.text(std.json.encode(account)), pg.Param.text(bigint(limit))])? })
+        let made = std.sync.Shared.with_mutex(idle, { mut c => rows(server, mut c, "INSERT INTO accounts (name, doc) SELECT $1, $2 WHERE (SELECT count(*) FROM accounts) < $3::bigint AND NOT EXISTS (SELECT 1 FROM closed_names WHERE name = $1) ON CONFLICT DO NOTHING RETURNING name", [pg.Param.text(account.name), pg.Param.text(std.json.encode(account)), pg.Param.text(bigint(limit))])? })
         if !made.is_empty() {
             std.sync.Shared.with_mutex(idle, { mut c => let _ = load(server, mut c, account.name)? })
             return
         }
-        let there = std.sync.Shared.with_mutex(idle, { mut c => rows(server, mut c, "SELECT name FROM accounts WHERE name = $1", [pg.Param.text(account.name)])? })
+        let there = std.sync.Shared.with_mutex(idle, { mut c => rows(server, mut c, "SELECT name FROM accounts WHERE name = $1 UNION SELECT name FROM closed_names WHERE name = $1", [pg.Param.text(account.name)])? })
         if there.is_empty() { fail StoreError.Full }
         fail StoreError.Taken
     }
@@ -297,7 +297,7 @@ pub layer Store.Postgres(move config: pg.Config): Store needs { std.sys.Net, std
     }
 
     fn remove(name: str) fails { Down } {
-        let _ = std.sync.Shared.with_mutex(idle, { mut c => rows(server, mut c, "DELETE FROM accounts WHERE name = $1", [pg.Param.text(name)])? })
+        let _ = std.sync.Shared.with_mutex(idle, { mut c => rows(server, mut c, "WITH gone AS (DELETE FROM accounts WHERE name = $1 RETURNING name) INSERT INTO closed_names (name) SELECT name FROM gone ON CONFLICT DO NOTHING", [pg.Param.text(name)])? })
     }
 
     fn add_image(name: str, file: str, limit: u64) fails { StoreError, Down } {

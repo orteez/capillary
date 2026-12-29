@@ -509,7 +509,8 @@ fn signup(site: Site, req: http.Request) -> http.Response needs { Store, std.sys
         Down => 503
     }
     if status != 200 {
-        return page_response(status, signup_page("That blog couldn't be created.", name, example, invite))
+        let why = if status == 409 { "That name is taken." } else { "That blog couldn't be created." }
+        return page_response(status, signup_page(why, name, example, invite))
     }
     // The blog exists whether or not this works; the Account page can make a code later.
     let .Some(code) = new_code(account.name)? else { return sign_in(site, account, "/write") }

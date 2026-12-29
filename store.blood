@@ -42,7 +42,8 @@ pub service Store {
     fn set_password(name: str, salt: Vec<u8>, hash: Vec<u8>) fails { Down }
     /// Changes only the hash of the recovery code.
     fn set_recovery(name: str, hash: Vec<u8>) fails { Down }
-    /// Removes the account and its list of images.
+    /// Removes the account and its list of images. The name is never given out again, so old
+    /// links and feed readers can't reach a stranger.
     fn remove(name: str) fails { Down }
     /// Notes an image for a writer who exists. `limit` is how many they may hold.
     fn add_image(name: str, file: str, limit: u64) fails { StoreError, Down }
@@ -99,6 +100,7 @@ pub layer Store.Memory: Store {
     let all: std.sync.Shared<std.sync.Mutex<Vec<Account>>> = std.sync.Shared.new_mutex<Vec<Account>>([])
     let pictures: std.sync.Shared<std.sync.Mutex<Vec<Picture>>> = std.sync.Shared.new_mutex<Vec<Picture>>([])
 
+    let closed: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
     let notes: std.sync.Shared<std.sync.Mutex<Vec<(str, str)>>> = std.sync.Shared.new_mutex<Vec<(str, str)>>([])
 
     fn prepare() {}
@@ -124,6 +126,7 @@ pub layer Store.Memory: Store {
     fn directory() -> Vec<Listing> { std.sync.Shared.with_mutex(all, { a => directory_of(a) }) }
 
     fn create(account: Account, limit: u64) fails { StoreError } {
+        if std.sync.Shared.with_mutex(closed, { c => c.contains(account.name) }) { fail StoreError.Taken }
         std.sync.Shared.with_mutex(all, { mut a =>
             if position(a, account.name).is_some() { fail StoreError.Taken }
             if a.len() >= limit { fail StoreError.Full }
@@ -160,6 +163,7 @@ pub layer Store.Memory: Store {
     }
 
     fn remove(name: str) {
+        std.sync.Shared.with_mutex(closed, { mut c => c.push(name.clone()) })
         std.sync.Shared.with_mutex(all, { mut a => a = without(a, name) })
         std.sync.Shared.with_mutex(pictures, { mut p =>
             let kept: Vec<Picture> = []
