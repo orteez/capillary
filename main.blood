@@ -1,5 +1,13 @@
 namespace capillary
 
+/// The database gives up on a statement after five seconds, so that one stuck query can't
+/// hold up every visitor for good. A URL with its own `options` is left alone.
+fn with_time_limit(url: str) -> str {
+    if url.contains("options=") { return url.clone() }
+    let joint = if url.contains("?") { "&" } else { "?" }
+    "$url${joint}options=-c%20statement_timeout%3D5000"
+}
+
 fn report(message: str) -> u8 needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("capillary: $message")
     1
@@ -53,7 +61,7 @@ fn run() needs { std.sys.Host } fails { std.sys.IoError, std.os.Errno, std.Malfo
         std.sys.Stdio.eprintln("Set DATABASE_URL.")
         return
     }
-    let postgres = pg.Config.from_url(database)?
+    let postgres = pg.Config.from_url(with_time_limit(database))?
     if local {
         std.sys.Stdio.eprintln("capillary: keeping images in $data/media, not in R2")
         provide { Blobs.Files("$data/media"), Store.Postgres(move postgres) } {
