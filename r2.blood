@@ -64,6 +64,9 @@ pub service Blobs {
     fn delete(key: str) fails { Down }
     /// An address the reader's browser can fetch `key` from for a short while.
     fn link(key: str) -> str
+    /// The bytes themselves, from a store the reader's browser can't be sent to. `.None` if
+    /// it is to use `link`.
+    fn read(key: str) -> Option<Vec<u8>> fails { Down }
 }
 
 /// For tests.
@@ -71,6 +74,39 @@ pub layer Blobs.Memory: Blobs {
     fn put(key: str, bytes: Vec<u8>, kind: str) {}
     fn delete(key: str) {}
     fn link(key: str) -> str { "https://blobs.test/$key" }
+    fn read(key: str) -> Option<Vec<u8>> { .None }
+}
+
+/// Images as files under `dir`, for a deployment without a bucket, such as one for testing.
+pub layer Blobs.Files(move dir: str): Blobs needs { std.sys.Fs } {
+    let root: str = move dir
+
+    fn put(key: str, bytes: Vec<u8>, kind: str) fails { Down } {
+        let path = "$root/$key"
+        let at = path.len()
+        while at > 0 && path.byte(at - 1) != '/' { at -= 1 }
+        try {
+            std.sys.Fs.make_dir_all(path[0..at - 1].clone())?
+            std.sys.Fs.write(path, bytes)?
+        } catch { _ => fail Down { why: "images: couldn't write to the data folder" } }
+    }
+
+    fn delete(key: str) fails { Down } {
+        let path = "$root/$key"
+        try {
+            if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
+        } catch { _ => fail Down { why: "images: couldn't delete from the data folder" } }
+    }
+
+    fn link(key: str) -> str { "" }
+
+    fn read(key: str) -> Option<Vec<u8>> fails { Down } {
+        let path = "$root/$key"
+        try {
+            if !std.sys.Fs.exists(path)? { return .None }
+            .Some(std.sys.Fs.read(path)?)
+        } catch { _ => fail Down { why: "images: couldn't read from the data folder" } }
+    }
 }
 
 /// Sends one signed request without a query and returns the status.
@@ -113,6 +149,8 @@ pub layer Blobs.R2(move bucket: Bucket): Blobs needs { http.Client, std.sys.Cloc
         let status = send(b, .Delete, key, [], "")?
         if status != 204 && status != 200 { fail Down { why: "bucket: delete answered $status" } }
     }
+
+    fn read(key: str) -> Option<Vec<u8>> { .None }
 
     fn link(key: str) -> str {
         let path = "/${b.bucket}/$key"

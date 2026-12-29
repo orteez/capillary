@@ -294,13 +294,17 @@ fn blog_page(site: Site, name: str, route: u32, slug: str, tag: str) -> http.Res
 /// One uploaded image. Readers get those their pages use; the rest, such as a draft's, only
 /// the writer who added them. `viewer` is who is signed in, or "".
 ///
-/// The answer is a short-lived link into the bucket, so the bytes don't pass through here.
+/// With a bucket, the answer is a short-lived link into it, so the bytes don't pass through
+/// here.
 fn picture(name: str, file: str, viewer: str) -> http.Response needs { Store, Blobs } fails { Down } {
     if !is_image_name(file) { return not_found() }
     let .Some(account) = open_account(name)? else { return not_found() }
     if !is_published_image(account.blog, file) && viewer != name { return not_found() }
     if !Store.images(name)?.contains(file) { return not_found() }
     // Asked again every time, so an image taken down stops being handed out.
+    if Blobs.read("$name/$file")? is .Some(bytes) {
+        return http.Response.bytes(200, bytes.clone()).with_content_type(image_type(file)).with_header("Cache-Control", "private, no-store").with_header("X-Content-Type-Options", "nosniff")
+    }
     http.Response.status(302)
         .with_header("Location", Blobs.link("$name/$file"))
         .with_header("Cache-Control", "private, no-store")
