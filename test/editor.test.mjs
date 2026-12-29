@@ -9,7 +9,8 @@ const element = () => ({
   addEventListener(type, run) { (this.handlers[type] ??= []).push(run) },
   fire(type, event = {}) { for (const run of this.handlers[type] ?? []) run(event) },
   replaceChildren(...children) { this.children = children; this.textContent = String(children[0] ?? '') },
-  setAttribute() {}, removeAttribute() {}, append() {}, prepend() {}, focus() {}, setSelectionRange() {},
+  setAttribute() {}, removeAttribute() {}, append() {}, prepend() {}, focus() {}, scrollIntoView() {},
+  setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end },
 })
 
 const fresh = () => ({ id: 1, rev: 1, owner: 'ada', title: 'Walk', body: 'one', slug: '', page: false, tags: [], published: false, changed: false, live_url: '' })
@@ -42,7 +43,7 @@ let copies = 0
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(done => setImmediate(done)) }
 
 // Opens the editor. `phone` is its local storage, which outlives the page.
-async function open(t, server, phone = new Map(), { full = false } = {}) {
+async function open(t, server, phone = new Map(), { full = false, links } = {}) {
   mock.timers.reset()
   mock.timers.enable({ apis: ['setTimeout'] })
   t.after(() => mock.timers.reset())
@@ -51,6 +52,7 @@ async function open(t, server, phone = new Map(), { full = false } = {}) {
   const page = element()
   let went = null
   page.dataset.draft = JSON.stringify(server.draft)
+  if (links) page.dataset.links = JSON.stringify(links)
   const globals = {
     document: { getElementById: $, querySelector: () => $('tools'), querySelectorAll: () => [$('continue')], createElement: element, body: page, addEventListener() {}, activeElement: null },
     window: {},
@@ -68,6 +70,7 @@ async function open(t, server, phone = new Map(), { full = false } = {}) {
   await import(`../static/editor.js?copy=${copies++}`)
   await settle()
   return {
+    element: $,
     status: () => $('status').textContent,
     notice: () => $('banner').textContent,
     conflict: () => !$('banner').hidden && $('banner').textContent.includes('changed somewhere else'),
@@ -262,4 +265,20 @@ test('publishing shows the address readers can use', async t => {
   const editor = await open(t, server)
   await editor.tap('publish')
   assert.equal(editor.notice(), 'Readers can see it at https://blog.example/@ada/walk')
+})
+
+test('"[[" lists published posts, and choosing one writes the link', async t => {
+  const editor = await open(t, fakeServer(), new Map(), { links: [{ title: 'Birds', url: '/@ada/birds', page: false }] })
+  const body = editor.element('body'), menu = editor.element('slash')
+  body.setRangeText = (insert, from, to) => { body.value = body.value.slice(0, from) + insert + body.value.slice(to) }
+  document.activeElement = body
+  document.execCommand = () => false
+  body.clientWidth = body.scrollTop = body.clientHeight = 0
+  const typed = async text => { body.selectionStart = body.selectionEnd = text.length; await editor.type(text) }
+  await typed('see [[bir')
+  assert.equal(menu.hidden, false)
+  assert.equal(menu.children.length, 1)
+  menu.children[0].onclick()
+  assert.equal(body.value, 'see [Birds](/@ada/birds)')
+  assert.equal(menu.hidden, true)
 })

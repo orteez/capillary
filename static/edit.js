@@ -203,6 +203,8 @@ export const ITEMS = [
   { name: 'Photo', hint: 'upload', keys: 'picture camera image', upload: true, make: (text, from, to) => edit(from, to, '') },
   { name: 'Image from an address', hint: '![]', keys: 'picture url', make: inline('![](|)') },
   { name: 'Link', hint: '[]', keys: 'url', make: inline('[|]()') },
+  // `posts` items are offered only when there is something to link to.
+  { name: 'Link to a post', hint: '[[', keys: 'page internal', posts: true, make: inline('[[|') },
   { name: 'Date', hint: 'today', keys: 'now', make: (text, from, to) => edit(from, to, today()) },
 ]
 
@@ -220,6 +222,26 @@ export function slashQuery(text, caret) {
 export function slashItems(query) {
   return ITEMS.filter(item => `${item.name} ${item.keys}`.toLowerCase().split(' ')
     .some((_, i, words) => words.slice(i).join(' ').startsWith(query)))
+}
+
+// --- Linking to another post ---
+
+// The "[[words" being typed at the caret, which picks a post by its title.
+export function postQuery(text, caret) {
+  const rowStart = caret === 0 ? 0 : text.lastIndexOf('\n', caret - 1) + 1
+  const m = /\[\[([^[\]\n]{0,60})$/.exec(text.slice(rowStart, caret))
+  if (!m || m[1].startsWith(' ')) return null
+  if ((text.slice(0, rowStart).match(/^\s*```/gm)?.length ?? 0) % 2) return null
+  return { from: caret - m[0].length, to: caret, query: m[1].toLowerCase() }
+}
+
+// Menu items for the posts whose titles hold `query`. Choosing one writes an ordinary link.
+export function postItems(posts, query) {
+  return posts.filter(post => post.title.toLowerCase().includes(query)).slice(0, 20).map(post => ({
+    name: post.title,
+    hint: post.page ? 'page' : 'post',
+    make: (text, from, to) => edit(from, to, `[${post.title.replace(/[\\[\]]/g, '\\$&')}](${post.url})`),
+  }))
 }
 
 // The longest a post can be, in bytes. The same as `MAX_BODY` in `blog.blood`.

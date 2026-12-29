@@ -1,7 +1,7 @@
 namespace capillary
 
 /// Shown in the footer. Keep it the same as `version` in `package.blood`.
-pub const VERSION: str = "0.1.27"
+pub const VERSION: str = "0.1.28"
 
 fn esc(s: str) -> str { html.escape_text(s) }
 
@@ -104,7 +104,43 @@ pub fn home_page(blog: Blog, base: str, front: str, tag: str, series: str) -> st
     public_page(blog, base, front, blog.title, about(blog.title, blurb(blog.intro), "website"), main)
 }
 
-pub fn post_page(blog: Blog, base: str, front: str, live: Live) -> str {
+/// How many posts that might link here are read in full to find out.
+pub const LINKING_POSTS: u64 = 20
+
+/// Whether `body` has a link to one of `addresses`, with or without a `#` or `?` part.
+fn links_to(body: str, addresses: Vec<str>) -> bool {
+    if !addresses.any({ a => body.contains(a) }) { return false }
+    // Read as Markdown, so an address that is only mentioned, or shown as code, isn't one.
+    let html = markdown(body)
+    for a in addresses {
+        if html.contains("href=\"$a\"") || html.contains("href=\"$a#") || html.contains("href=\"$a?") { return true }
+    }
+    false
+}
+
+/// The published posts and pages that link to this one, newest first. `full` is the blog's
+/// whole address, for links written out in full.
+fn linked_from(blog: Blog, base: str, full: str, live: Live) -> Vec<Live> {
+    let slugs: Vec<str> = [live.slug.clone()]
+    for p in blog.posts {
+        if p.live is .Some(l) && l.slug == live.slug {
+            for old in p.moved_from { slugs.push(old.clone()) }
+        }
+    }
+    let addresses: Vec<str> = []
+    for s in slugs {
+        addresses.push("$base/$s")
+        addresses.push("$full/$s")
+    }
+    let out: Vec<Live> = []
+    for p in blog.posts {
+        if p.live is .Some(l) && l.slug != live.slug && links_to(l.body, addresses) { out.push(l.clone()) }
+    }
+    out.sort_by({ a, b => b.published_at.cmp(a.published_at) })
+    out
+}
+
+pub fn post_page(blog: Blog, base: str, front: str, full: str, live: Live) -> str {
     let main = "<article><h1>${esc(live.title)}</h1>"
     if !live.page { main.push("<p class=\"date\">${time_tag(live.published_at)}</p>") }
     let others: Vec<Live> = if live.page || live.series.is_empty() { [] } else { parts(blog, live.series) }
@@ -125,11 +161,27 @@ pub fn post_page(blog: Blog, base: str, front: str, live: Live) -> str {
         main.push("</nav>")
     }
     if !live.tags.is_empty() && !live.page { main.push("<p>${tag_links(live.tags, home_link(base))}</p>") }
+    let linking = linked_from(blog, base, full, live)
+    if !linking.is_empty() {
+        main.push("<nav class=\"linked\" aria-label=\"Linked from\"><h2>Linked from</h2><ul class=\"posts\">")
+        for p in linking {
+            main.push("<li><a href=\"$base/${p.slug}\">${esc(p.title)}</a>${if p.page { "" } else { time_tag(p.published_at) }}</li>")
+        }
+        main.push("</ul></nav>")
+    }
     public_page(blog, base, front, live.title, about(live.title, blurb(live.body), "article"), main)
 }
 
 /// How many posts a feed carries. Anyone can ask for one, as often as they like.
 pub const FEED_POSTS: u64 = 20
+
+/// `html` with links and images within the site given their whole address, which a feed
+/// reader needs. `home` is the blog's address and `site` the site's.
+fn absolute(html: str, home: str, site: str) -> str {
+    // A link within a blog that has a path of its own starts with that path.
+    let root = if home.starts_with("$site/@") { site.clone() } else { home.clone() }
+    html.replace("href=\"//", "href=\"https://").replace("href=\"/", "href=\"$root/").replace("src=\"/media/", "src=\"$site/media/")
+}
 
 /// `site` is where uploaded images live; a feed reader needs their whole address.
 pub fn feed(blog: Blog, home: str, site: str) -> str {
@@ -140,7 +192,7 @@ pub fn feed(blog: Blog, home: str, site: str) -> str {
         let p = posts[i].clone()
         let when = http.format_date(std.time.Timestamp { ns: p.published_at * 1_000_000_000 })
         let url = "${esc(home)}/${p.slug}"
-        out.push("<item><title>${esc(p.title)}</title><link>$url</link><guid>${esc(home)}/${if p.born.is_empty() { p.slug.clone() } else { p.born.clone() }}</guid><pubDate>$when</pubDate><description>${esc(markdown(p.body).replace("src=\"/media/", "src=\"$site/media/"))}</description></item>")
+        out.push("<item><title>${esc(p.title)}</title><link>$url</link><guid>${esc(home)}/${if p.born.is_empty() { p.slug.clone() } else { p.born.clone() }}</guid><pubDate>$when</pubDate><description>${esc(absolute(markdown(p.body), home, site))}</description></item>")
     }
     out.push("</channel></rss>")
     out
@@ -415,10 +467,30 @@ fn series_options(names: Vec<str>) -> str {
     out
 }
 
-pub fn editor_page(draft: Draft, series: Vec<str>) -> str {
+/// A published post or page the writer can link to.
+@derive(std.Json)
+pub struct Target {
+    pub title: str
+    pub url: str
+    pub page: bool
+}
+
+/// Every published post and page but `except`, newest first.
+pub fn targets(blog: Blog, base: str, except: u64) -> Vec<Target> {
+    let found: Vec<Live> = []
+    for p in blog.posts {
+        if p.id != except && p.live is .Some(live) { found.push(live.clone()) }
+    }
+    found.sort_by({ a, b => b.published_at.cmp(a.published_at) })
+    let out: Vec<Target> = []
+    for l in found { out.push(Target { title: l.title.clone(), url: "$base/${l.slug}", page: l.page }) }
+    out
+}
+
+pub fn editor_page(draft: Draft, series: Vec<str>, links: Vec<Target>) -> str {
     let data = esc(std.json.encode(draft))
     let out = head("Write", true)
-    out.push("<script type=\"module\" src=\"/static/editor.js\"></script></head><body class=\"editor\" data-draft=\"$data\">")
+    out.push("<script type=\"module\" src=\"/static/editor.js\"></script></head><body class=\"editor\" data-draft=\"$data\" data-links=\"${esc(std.json.encode(links))}\">")
     out.push("<header class=\"bar\"><a href=\"/write\" aria-label=\"All posts\">‹ Posts</a><span id=\"status\" role=\"status\"></span><button type=\"button\" id=\"preview-toggle\" aria-pressed=\"false\">Preview</button><button type=\"button\" id=\"publish\" class=\"primary\">Publish</button></header>")
     out.push("<div id=\"banner\" role=\"alert\" hidden></div>")
     out.push("<div id=\"describe\" hidden>Between the [ ], type what the photo shows, for readers who can't see it.</div>")

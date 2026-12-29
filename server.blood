@@ -324,7 +324,7 @@ fn blog_page(site: Site, name: str, route: u32, slug: str, tag: str, series: str
         return http.Response.text(200, feed(blog, site.address(account.name), site.base_url)).with_content_type("application/rss+xml; charset=utf-8")
     }
     for p in blog.posts {
-        if p.live is .Some(live) && live.slug == slug { return page_response(200, post_page(blog, base, front, live)) }
+        if p.live is .Some(live) && live.slug == slug { return page_response(200, post_page(blog, base, front, site.address(account.name), live)) }
     }
     // Not a permanent redirect: another post may take the address later.
     if blog.moved(slug) is .Some(to) { return http.Response.status(302).with_header("Location", "$base/$to") }
@@ -700,7 +700,8 @@ fn answer(config: Site, attempts: std.sync.Shared<std.sync.Mutex<Vec<Attempt>>>,
     if route == EDIT {
         let id = path_id(req)
         let .Some(draft) = find_draft(config, name, id)? else { return redirect("/write") }
-        return private_page(editor_page(draft, series_names(account.blog)))
+        let base = if config.subdomains { "" } else { "/@$name" }
+        return private_page(editor_page(draft, series_names(account.blog), targets(account.blog, base, id)))
     }
     if route == NEW {
         let id = Store.apply(name, .Create, now_secs()) catch { _ => return redirect("/write") }
