@@ -49,10 +49,12 @@ async function open(t, server, phone = new Map(), { full = false } = {}) {
   const found = new Map(), listeners = {}
   const $ = id => found.get(id) ?? found.set(id, element()).get(id)
   const page = element()
+  let went = null
   page.dataset.draft = JSON.stringify(server.draft)
   const globals = {
-    document: { getElementById: $, querySelector: () => $('tools'), createElement: element, body: page, addEventListener() {}, activeElement: null },
+    document: { getElementById: $, querySelector: () => $('tools'), querySelectorAll: () => [$('continue')], createElement: element, body: page, addEventListener() {}, activeElement: null },
     window: {},
+    location: { assign: to => { went = to } },
     addEventListener: (type, run) => (listeners[type] ??= []).push(run),
     scrollTo() {},
     fetch: server.fetch,
@@ -70,6 +72,9 @@ async function open(t, server, phone = new Map(), { full = false } = {}) {
     notice: () => $('banner').textContent,
     conflict: () => !$('banner').hidden && $('banner').textContent.includes('changed somewhere else'),
     value: id => $(id).value,
+    hidden: id => $(id).hidden,
+    async tap(id) { await $(id).onclick(); await settle() },
+    went: () => went,
     async type(text, id = 'body') { $(id).value = text; $(id).fire('input'); await settle() },
     async wait(ms) { mock.timers.tick(ms); await settle() },
     async emit(type, event) { for (const run of listeners[type] ?? []) run(event); await settle() },
@@ -183,6 +188,7 @@ test('a long post warns, and past the limit is kept on the phone and not sent', 
   await editor.type('word '.repeat(32_000))
   await editor.wait(900)
   assert.equal(editor.status(), 'Saved · 80% full')
+  assert.equal(editor.hidden('nearly'), false)
   await editor.type('word '.repeat(41_000))
   await editor.wait(900)
   assert.equal(editor.status(), 'Not saved · 102% full')
@@ -193,4 +199,16 @@ test('a long post warns, and past the limit is kept on the phone and not sent', 
   await editor.wait(900)
   assert.equal(editor.status(), 'Saved')
   assert.equal(server.saves, 2)
+  assert.equal(editor.hidden('nearly'), true)
+})
+
+test('continuing names the series after the post, saves it, and opens the next part', async t => {
+  const server = fakeServer()
+  const save = server.fetch
+  server.fetch = async (path, options) =>
+    path.endsWith('/continue') ? { status: 200, ok: true, json: async () => ({ id: 2 }) } : save(path, options)
+  const editor = await open(t, server)
+  await editor.tap('continue')
+  assert.equal(server.draft.series, 'Walk')
+  assert.equal(editor.went(), '/write/2')
 })

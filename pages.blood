@@ -1,7 +1,7 @@
 namespace capillary
 
 /// Shown in the footer. Keep it the same as `version` in `package.blood`.
-pub const VERSION: str = "0.1.15"
+pub const VERSION: str = "0.1.16"
 
 fn esc(s: str) -> str { html.escape_text(s) }
 
@@ -64,11 +64,30 @@ fn published(blog: Blog) -> Vec<Live> {
     out
 }
 
-/// A blog's home, or only its posts with `tag`.
-pub fn home_page(blog: Blog, base: str, front: str, tag: str) -> str {
-    let posts = published(blog)
+/// The published parts of a series, first one first.
+fn parts(blog: Blog, series: str) -> Vec<Live> {
+    let out: Vec<Live> = []
+    for p in published(blog) {
+        if same_series(p.series, series) { out.push(p.clone()) }
+    }
+    out.sort_by({ a, b => a.published_at.cmp(b.published_at) })
+    out
+}
+
+fn series_address(base: str, series: str) -> str {
+    let query: str = ""
+    std.url.encode_component(mut query, series)
+    "${home_link(base)}?series=$query"
+}
+
+/// A blog's home, or only its posts with `tag`, or the parts of `series` in order.
+pub fn home_page(blog: Blog, base: str, front: str, tag: str, series: str) -> str {
+    let posts = if series.is_empty() { published(blog) } else { parts(blog, series) }
     let main: str = ""
-    if tag.is_empty() {
+    if !series.is_empty() {
+        let name = if posts.is_empty() { series.clone() } else { posts[posts.len() - 1].series.clone() }
+        main.push("<h1>${esc(name)}</h1><p><a href=\"${home_link(base)}\">All posts</a></p>")
+    } else if tag.is_empty() {
         main.push(markdown(blog.intro))
     } else {
         main.push("<h1>#${esc(tag)}</h1><p><a href=\"${home_link(base)}\">All posts</a></p>")
@@ -76,7 +95,7 @@ pub fn home_page(blog: Blog, base: str, front: str, tag: str) -> str {
     main.push("<ul class=\"posts\">")
     let shown: u64 = 0
     for p in posts {
-        if !tag.is_empty() && !p.tags.contains(tag) { continue }
+        if series.is_empty() && !tag.is_empty() && !p.tags.contains(tag) { continue }
         shown += 1
         main.push("<li><a href=\"$base/${p.slug}\">${esc(p.title)}</a>${time_tag(p.published_at)}</li>")
     }
@@ -88,8 +107,23 @@ pub fn home_page(blog: Blog, base: str, front: str, tag: str) -> str {
 pub fn post_page(blog: Blog, base: str, front: str, live: Live) -> str {
     let main = "<article><h1>${esc(live.title)}</h1>"
     if !live.page { main.push("<p class=\"date\">${time_tag(live.published_at)}</p>") }
+    let others: Vec<Live> = if live.page || live.series.is_empty() { [] } else { parts(blog, live.series) }
+    let at: u64 = 0
+    for i in 0..others.len() {
+        if others[i].slug == live.slug { at = i }
+    }
+    if !others.is_empty() {
+        let place = if others.len() == 1 { "Part of" } else { "Part ${at + 1} of ${others.len()} in" }
+        main.push("<p class=\"series\">$place <a href=\"${series_address(base, live.series)}\">${esc(live.series)}</a></p>")
+    }
     main.push(markdown(live.body))
     main.push("</article>")
+    if others.len() > 1 {
+        main.push("<nav class=\"parts\" aria-label=\"Series\">")
+        if at > 0 { main.push("<a rel=\"prev\" href=\"$base/${others[at - 1].slug}\">← ${esc(others[at - 1].title)}</a>") }
+        if at + 1 < others.len() { main.push("<a rel=\"next\" href=\"$base/${others[at + 1].slug}\">${esc(others[at + 1].title)} →</a>") }
+        main.push("</nav>")
+    }
     if !live.tags.is_empty() && !live.page { main.push("<p>${tag_links(live.tags, home_link(base))}</p>") }
     public_page(blog, base, front, live.title, about(live.title, blurb(live.body), "article"), main)
 }
@@ -192,10 +226,11 @@ const WRITING: [(str, str); 5] = [
     ("Photos from your phone", "Shrunk, and stripped of their location, before they are sent."),
     ("Safe when the signal drops", "Your words stay on the phone until they can be saved."),
 ]
-const PUBLISHING: [(str, str); 6] = [
+const PUBLISHING: [(str, str); 7] = [
     ("An address of your own", "Pick a name and your blog is there."),
     ("Edit in private", "Readers see changes only when you press Update."),
     ("Posts and pages", "Posts are listed by date. Pages sit in your blog's menu."),
+    ("Series", "Link posts into parts that readers can follow in order."),
     ("Themes", "Paper, or Blood: dark, red and monospaced."),
     ("Two devices, one post", "If it changed somewhere else, you choose which copy to keep."),
     ("Take it with you", "Download everything you wrote, or delete your blog."),
@@ -253,6 +288,7 @@ fn draft_row(p: Post) -> str {
     if p.has_changes() { notes.push("<span class=\"badge new\">Unpublished changes</span> ") }
     let tags: str = ""
     for t in p.tags { tags.push(" #${esc(t)}") }
+    if !p.series.is_empty() { notes.push("${esc(p.series)} · ") }
     "<li><a href=\"/write/${p.id}\"><strong>$name</strong><span class=\"meta\">$notes${time_tag(p.updated_at)}$tags</span></a></li>"
 }
 
@@ -301,6 +337,7 @@ pub struct Draft {
     pub slug: str
     pub page: bool
     pub tags: Vec<str>
+    pub series: str
     pub published: bool
     /// Where readers find it, or "" while unpublished.
     pub live_url: str
@@ -320,6 +357,7 @@ pub fn Draft.of(p: Post, owner: str, address: str) -> Draft {
         slug: p.slug.clone(),
         page: p.page,
         tags: p.tags.clone(),
+        series: p.series.clone(),
         published: p.live.is_some(),
         changed: p.has_changes(),
         live_url,
@@ -354,17 +392,24 @@ fn tool_face(drawing: str) -> str {
     "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"$drawing\"/></svg>"
 }
 
-pub fn editor_page(draft: Draft) -> str {
+fn series_options(names: Vec<str>) -> str {
+    let out: str = ""
+    for n in names { out.push("<option value=\"${esc(n)}\">") }
+    out
+}
+
+pub fn editor_page(draft: Draft, series: Vec<str>) -> str {
     let data = esc(std.json.encode(draft))
     let out = head("Write", true)
     out.push("<script type=\"module\" src=\"/static/editor.js\"></script></head><body class=\"editor\" data-draft=\"$data\">")
     out.push("<header class=\"bar\"><a href=\"/write\" aria-label=\"All posts\">‹ Posts</a><span id=\"status\" role=\"status\"></span><button type=\"button\" id=\"preview-toggle\" aria-pressed=\"false\">Preview</button><button type=\"button\" id=\"publish\" class=\"primary\">Publish</button></header>")
     out.push("<div id=\"banner\" role=\"alert\" hidden></div>")
+    out.push("<div id=\"nearly\" hidden><span>This post is nearly full.</span><button type=\"button\" data-continue>Continue in a new part</button></div>")
     out.push("<div id=\"writing\"><input id=\"title\" placeholder=\"Title\" aria-label=\"Title\" autocomplete=\"off\" enterkeyhint=\"next\"><textarea id=\"body\" placeholder=\"Write… type / to insert\" aria-label=\"Post\" spellcheck=\"true\" autocapitalize=\"sentences\"></textarea></div>")
     out.push("<div id=\"preview\" hidden></div>")
     out.push("<input type=\"file\" id=\"photo\" accept=\"image/*\" hidden>")
     out.push("<div id=\"slash\" role=\"listbox\" aria-label=\"Insert\" hidden></div>")
-    out.push("<details id=\"options\"><summary><span id=\"count\"></span><span>Tags and options</span></summary><div><label>Up to five tags, separated by commas<input id=\"tags\" placeholder=\"walking, birds\" autocapitalize=\"off\"></label><label>Address<input id=\"slug\" placeholder=\"Made from the title\" autocapitalize=\"off\" autocorrect=\"off\"></label><label class=\"check\"><input type=\"checkbox\" id=\"page\"><span>Make this a page<small>Pages sit in your blog's menu, not the post list.</small></span></label><div class=\"row\"><a id=\"view\" hidden>View live</a><button type=\"button\" id=\"unpublish\" hidden>Unpublish</button><button type=\"button\" id=\"delete\" class=\"danger\">Delete</button></div></div></details>")
+    out.push("<details id=\"options\"><summary><span id=\"count\"></span><span>Tags and options</span></summary><div><label>Up to five tags, separated by commas<input id=\"tags\" placeholder=\"walking, birds\" autocapitalize=\"off\"></label><label>Series, to link posts as parts<input id=\"series\" list=\"series-names\" placeholder=\"None\" autocomplete=\"off\"></label><datalist id=\"series-names\">${series_options(series)}</datalist><button type=\"button\" id=\"continue\" data-continue>Continue in a new part</button><label>Address<input id=\"slug\" placeholder=\"Made from the title\" autocapitalize=\"off\" autocorrect=\"off\"></label><label class=\"check\"><input type=\"checkbox\" id=\"page\"><span>Make this a page<small>Pages sit in your blog's menu, not the post list.</small></span></label><div class=\"row\"><a id=\"view\" hidden>View live</a><button type=\"button\" id=\"unpublish\" hidden>Unpublish</button><button type=\"button\" id=\"delete\" class=\"danger\">Delete</button></div></div></details>")
     out.push("<div class=\"tools\" role=\"toolbar\" aria-label=\"Formatting\">")
     for t in TOOLS {
         out.push("<button type=\"button\" data-act=\"${t.0}\" aria-label=\"${t.2}\" title=\"${t.2}\">${tool_face(t.1)}</button>")

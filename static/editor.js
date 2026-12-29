@@ -2,7 +2,7 @@ import * as md from './edit.js'
 import { mark, matches } from './sync.js'
 
 const $ = id => document.getElementById(id)
-const title = $('title'), body = $('body'), slug = $('slug'), page = $('page'), tags = $('tags')
+const title = $('title'), body = $('body'), slug = $('slug'), page = $('page'), tags = $('tags'), series = $('series')
 const status = $('status'), banner = $('banner'), preview = $('preview')
 
 const server = JSON.parse(document.body.dataset.draft)
@@ -18,7 +18,7 @@ const MAX_OURS = 50
 let said = ''              // the last message, without how full the post is
 
 const splitTags = () => tags.value.split(/[,#]/).map(t => t.trim()).filter(Boolean)
-const fields = () => ({ title: title.value, body: body.value, slug: slug.value.trim(), page: page.checked, tags: splitTags() })
+const fields = () => ({ title: title.value, body: body.value, slug: slug.value.trim(), page: page.checked, tags: splitTags(), series: series.value.trim() })
 
 function show(draft) {
   title.value = draft.title
@@ -26,6 +26,7 @@ function show(draft) {
   slug.value = draft.slug
   page.checked = draft.page
   tags.value = (draft.tags ?? []).join(', ')
+  series.value = draft.series ?? ''
   count()
 }
 
@@ -61,6 +62,7 @@ function say(text) {
   said = text
   const full = Math.floor(md.bytes(body.value) / md.MAX_BODY * 100)
   status.textContent = full >= 80 ? `${text} · ${full}% full` : text
+  $('nearly').hidden = full < 80
 }
 
 async function post(path, data, options = {}) {
@@ -354,7 +356,7 @@ title.addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); body.focus(); body.setSelectionRange(0, 0) }
 })
 
-for (const field of [title, body, slug, page, tags]) field.addEventListener('input', changed)
+for (const field of [title, body, slug, page, tags, series]) field.addEventListener('input', changed)
 
 function count() {
   const n = md.words(body.value)
@@ -412,13 +414,24 @@ async function act(what, done) {
     say('Offline. Try again.')
   }
 }
-const settled = text => reply => { rev = reply.rev; flags = reply; slug.value = reply.slug; tags.value = reply.tags.join(', '); count(); say(text); actions() }
+const settled = text => reply => { rev = reply.rev; flags = reply; slug.value = reply.slug; tags.value = reply.tags.join(', '); series.value = reply.series; count(); say(text); actions() }
 
 $('publish').onclick = () => {
   if (!title.value.trim()) { notice('Add a title before publishing.'); title.focus(); return }
   act('publish', settled('Published'))
 }
 $('unpublish').onclick = () => act('unpublish', settled('Unpublished'))
+
+// A series needs a name, and this post's title will do for one.
+async function continueSeries() {
+  if (!series.value.trim()) {
+    if (!title.value.trim()) { notice('Give this post a title first, to name the series.'); title.focus(); return }
+    series.value = title.value.trim()
+    changed()
+  }
+  await act('continue', reply => location.assign(`/write/${reply.id}`))
+}
+for (const button of document.querySelectorAll('[data-continue]')) button.onclick = continueSeries
 
 // Two taps rather than a dialog, which would drop the keyboard.
 let armed

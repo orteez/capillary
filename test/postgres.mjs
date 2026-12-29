@@ -33,7 +33,7 @@ if (pass === 'first') {
 
   const as = 'ada'
   await expect(303, '/write/new', { cookie: ada, method: 'POST' })
-  const post = { rev: 1, title: 'Walk', body: "It's a \"quoted\" \\ walk — été", slug: '', page: false, tags: ['walking'] }
+  const post = { rev: 1, title: 'Walk', body: "It's a \"quoted\" \\ walk — été", slug: '', page: false, tags: ['walking'], series: 'Long "walks" \\ 1' }
   await expect(200, '/api/posts/1', { cookie: ada, as, json: post })
   await expect(409, '/api/posts/1', { cookie: ada, as, json: post })
   await expect(200, '/api/posts/1/publish', { cookie: ada, as, json: {} })
@@ -66,6 +66,9 @@ if (pass === 'first') {
 } else {
   const ada = await signIn('ada', 'second-password')
   assert.match((await expect(200, '/@ada/walk')).text, /quoted/)
+  const series = (await expect(200, '/@ada?series=long+%22walks%22+%5C+1')).text
+  assert.match(series, /<h1>Long &quot;walks&quot; \\ 1<\/h1>/)
+  assert.match(series, /href="\/@ada\/walk">Walk/)
   const home = (await expect(200, '/@ada')).text
   assert.match(home, /href="\/@ada\/walk">Walk/)
   assert.match(home, /href="\/@ada\/about-me">About &quot;me&quot; \\/)
