@@ -15,13 +15,13 @@ let flags = server
 let ours = [mark(server)]  // what the server may hold that came from this phone
 let failures = 0           // saves in a row that didn't get through
 const MAX_OURS = 50
-let said = ''              // the last message, without how full the post is
 
 const splitTags = () => tags.value.split(/[,#]/).map(t => t.trim()).filter(Boolean)
 const fields = () => ({ title: title.value, body: body.value, slug: slug.value.trim(), page: page.checked, tags: splitTags(), series: series.value.trim() })
 
 function show(draft) {
   title.value = draft.title
+  fitTitle()
   body.value = draft.body
   slug.value = draft.slug
   page.checked = draft.page
@@ -57,7 +57,12 @@ function keep() {
   store.drop()
   return true
 }
+// The bar has room for a few words; anything longer goes in the banner.
 const unkept = 'Not saved anywhere yet. Keep this page open.'
+function lost() {
+  say('Not saved')
+  notice(unkept)
+}
 
 let localTimer, serverTimer, sending = null
 
@@ -71,11 +76,11 @@ function changed() {
   serverTimer = setTimeout(save, 900)
 }
 
-// Near the limit, how full the post is goes beside every message.
+// Near the limit, how full the post is shows under the bar.
 function say(text) {
-  said = text
+  status.textContent = text
   const full = Math.floor(md.bytes(body.value) / md.MAX_BODY * 100)
-  status.textContent = full >= 80 ? `${text} · ${full}% full` : text
+  if (full >= 80) $('fullness').textContent = `This post is ${full}% full.`
   $('nearly').hidden = full < 80
 }
 
@@ -88,12 +93,12 @@ async function post(path, data, options = {}) {
   })
   if (res.status === 401) {
     if (keep()) {
-      say('Signed out. Saved on this phone.')
-      notice('Sign in again to keep saving.', ['Sign in', () => location.assign('/login')])
+      say('Signed out')
+      notice('Sign in again to keep saving. Your writing is saved on this phone.', ['Sign in', () => location.assign('/login')])
     } else {
       // Leaving this page would lose the writing, so sign in beside it.
-      say(unkept)
-      notice('Sign in again to keep saving.', ['Sign in in a new tab', () => window.open('/login', '_blank')])
+      say('Not saved')
+      notice(`Sign in again to keep saving. ${unkept}`, ['Sign in in a new tab', () => window.open('/login', '_blank')])
     }
     throw new Error('signed out')
   }
@@ -161,8 +166,8 @@ function save() {
 function tooLong() {
   const size = md.bytes(body.value)
   const extra = Math.max(1, Math.ceil(md.words(body.value) * (size - md.MAX_BODY) / size))
-  say(keep() ? 'Not saved' : unkept)
-  notice(`This post is too long to save: cut about ${extra} ${extra === 1 ? 'word' : 'words'}, or move them to another post.`)
+  say('Not saved')
+  notice(`This post is too long to save: cut about ${extra} ${extra === 1 ? 'word' : 'words'}, or move them to another post.${keep() ? '' : ` ${unkept}`}`)
   return false
 }
 
@@ -183,7 +188,8 @@ function adopt(theirs) {
 
 // Tries again by itself, waiting longer each time, up to half a minute.
 function retry() {
-  say(keep() ? 'Offline. Saved on this phone.' : unkept)
+  if (keep()) say('Saved on phone')
+  else lost()
   clearTimeout(serverTimer)
   serverTimer = setTimeout(save, Math.min(30_000, 2000 * 2 ** failures++))
   return false
@@ -191,10 +197,10 @@ function retry() {
 
 function clash(theirs) {
   conflict = theirs
-  say(keep() ? 'Not saved' : unkept)
-  notice('This post was also changed somewhere else.',
-    ['Keep mine', () => { rev = theirs.rev; ours = [mark(theirs)]; conflict = null; hideNotice(); changed() }],
-    ['Use theirs', () => { rev = theirs.rev; ours = [mark(theirs)]; flags = theirs; conflict = null; dirty = false; store.drop(); show(theirs); hideNotice(); say('Saved'); actions() }])
+  say('Not saved')
+  notice(`This post was also changed somewhere else.${keep() ? '' : ` ${unkept}`}`,
+    ['Keep this copy', () => { rev = theirs.rev; ours = [mark(theirs)]; conflict = null; hideNotice(); changed() }],
+    ['Use the other copy', () => { rev = theirs.rev; ours = [mark(theirs)]; flags = theirs; conflict = null; dirty = false; store.drop(); show(theirs); hideNotice(); say('Saved'); actions() }])
   return false
 }
 
@@ -368,8 +374,13 @@ addEventListener('keydown', e => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save() }
 })
 
-title.addEventListener('keydown', e => {
-  if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); body.focus(); body.setSelectionRange(0, 0) }
+// The title wraps, but stays one line of text: Return moves on to the writing.
+const toBody = e => { e.preventDefault(); body.focus(); body.setSelectionRange(0, 0) }
+title.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) toBody(e) })
+title.addEventListener('beforeinput', e => { if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph') toBody(e) })
+title.addEventListener('input', () => {
+  if (/[\r\n]/.test(title.value)) title.value = title.value.replace(/\s*[\r\n]+\s*/g, ' ')
+  fitTitle()
 })
 
 for (const field of [title, body, slug, page, tags, series]) field.addEventListener('input', changed)
@@ -379,6 +390,13 @@ function count() {
   $('count').textContent = [`${n} ${n === 1 ? 'word' : 'words'}`, ...splitTags().map(t => `#${t}`)].join(' ')
 }
 
+// Browsers that can't size a field to its text get it done here.
+function fitTitle() {
+  if (globalThis.CSS?.supports('field-sizing', 'content')) return
+  title.style.height = 'auto'
+  title.style.height = `${title.scrollHeight}px`
+}
+
 // --- Preview and publishing ---
 
 $('preview-toggle').onclick = async e => {
@@ -386,6 +404,7 @@ $('preview-toggle').onclick = async e => {
   if (!preview.hidden) {
     preview.hidden = true
     $('writing').hidden = tools.hidden = false
+    fitTitle()
     button.textContent = 'Preview'
     button.setAttribute('aria-pressed', 'false')
     return
@@ -427,7 +446,8 @@ async function act(what, done) {
     if (!res.ok) return notice(reply.error)
     done(reply)
   } catch {
-    say('Offline. Try again.')
+    say('Offline')
+    notice('That needs a connection. Try again when you have one.', ['OK', hideNotice])
   }
 }
 const settled = text => reply => { rev = reply.rev; flags = reply; remember(reply); slug.value = reply.slug; tags.value = reply.tags.join(', '); series.value = reply.series; count(); say(text); actions() }
@@ -437,14 +457,14 @@ function announce(url) {
   notice(`Readers can see it at ${url}`,
     ['View', () => location.assign(url)],
     ['Copy link', async () => {
-      try { await navigator.clipboard.writeText(url); say('Link copied') } catch { say('Press and hold the address to copy it') }
+      try { await navigator.clipboard.writeText(url); say('Link copied') } catch { notice(`Press and hold to copy: ${url}`, ['OK', hideNotice]) }
     }],
     ['OK', hideNotice])
 }
 
 $('publish').onclick = () => {
   if (!title.value.trim()) { notice('Add a title before publishing.'); title.focus(); return }
-  const done = settled('Published')
+  const done = settled('Saved')
   act('publish', reply => { done(reply); announce(reply.live_url) })
 }
 $('unpublish').onclick = () => act('unpublish', settled('Unpublished'))
@@ -560,6 +580,7 @@ function fit() {
   document.body.style.height = `${view.height}px`
   scrollTo(0, 0)
   document.body.classList.toggle('keyboard', innerHeight - view.height > 120 || view.height < 500)
+  fitTitle()
   if (document.activeElement === body) revealCaret()
   else if ($('options').contains?.(document.activeElement)) document.activeElement.scrollIntoView({ block: 'nearest' })
 }
@@ -595,7 +616,7 @@ if (mine && !(mine.slug === server.slug && matches(mine, mark(server)))) {
     // Either nothing has changed there, or what changed it was sent from here.
     rev = server.rev
     if (!slug.value) slug.value = server.slug
-    say('Restored from this phone')
+    say('Restored')
     save()
   } else {
     ours = [...ours, ...sent]

@@ -93,7 +93,7 @@ test('a save whose answer was lost is not a conflict', async t => {
   await editor.type('Slow Walks', 'tags')
   server.mode = 'lose'
   await editor.wait(900)
-  assert.equal(editor.status(), 'Offline. Saved on this phone.')
+  assert.equal(editor.status(), 'Saved on phone')
   await editor.wait(2000)
   assert.equal(editor.conflict(), false)
   assert.equal(editor.status(), 'Saved')
@@ -176,7 +176,8 @@ test("the phone isn't said to hold writing it couldn't store", async t => {
   server.mode = 'offline'
   await editor.type('one two')
   await editor.wait(900)
-  assert.equal(editor.status(), 'Not saved anywhere yet. Keep this page open.')
+  assert.equal(editor.status(), 'Not saved')
+  assert.match(editor.notice(), /Keep this page open/)
   let asked = false
   await editor.emit('beforeunload', { preventDefault: () => { asked = true } })
   assert.equal(asked, true)
@@ -187,11 +188,12 @@ test('a long post warns, and past the limit is kept on the phone and not sent', 
   const editor = await open(t, server, phone)
   await editor.type('word '.repeat(32_000))
   await editor.wait(900)
-  assert.equal(editor.status(), 'Saved · 80% full')
+  assert.equal(editor.status(), 'Saved')
+  assert.equal(editor.value('title'), 'Walk')
   assert.equal(editor.hidden('nearly'), false)
   await editor.type('word '.repeat(41_000))
   await editor.wait(900)
-  assert.equal(editor.status(), 'Not saved · 102% full')
+  assert.equal(editor.status(), 'Not saved')
   assert.match(editor.notice(), /cut about 1000 words/)
   assert.equal(server.saves, 1)
   assert.equal(phone.size, 1)

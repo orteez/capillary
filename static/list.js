@@ -13,6 +13,6 @@ for (const link of document.querySelectorAll('a[href^="/write/"]')) {
   if (!unsent) continue
   const badge = document.createElement('span')
   badge.className = 'badge new'
-  badge.textContent = 'Not yet saved: open to send it'
+  badge.textContent = 'Only on this device'
   link.querySelector('.meta').prepend(badge, ' ')
 }
