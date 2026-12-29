@@ -21,6 +21,27 @@ test "accented titles make readable addresses" {
     assert slugify("日本") == ""
 }
 
+test "a post's old address leads to its new one" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, Blobs.Memory, std.sys.Stdio.Null, App(test_site(false)) } {
+        let ada = joined("ada")
+        let api = as_api(ada, "ada")
+        assert http.call(.Post, "/write/new", ada).status == 303
+        assert http.call(.Post, "/api/posts/1", api, POST_BODY).status == 200
+        assert http.call(.Post, "/api/posts/1/publish", api).status == 200
+        let moved = "{\"rev\":3,\"title\":\"Hi\",\"body\":\"**there**\",\"slug\":\"hello\",\"page\":false}"
+        assert http.call(.Post, "/api/posts/1", api, moved).status == 200
+        // Readers still have the old address until the change is published.
+        assert http.call(.Get, "/@ada/hi").status == 200
+        assert http.call(.Post, "/api/posts/1/publish", api).status == 200
+        let old = http.call(.Get, "/@ada/hi")
+        assert old.status == 302 && (old.header("location") ?? "") == "/@ada/hello"
+        let feed = body_of(http.call(.Get, "/@ada/feed.xml"))
+        assert feed.contains("<link>https://blog.example/@ada/hello</link><guid>https://blog.example/@ada/hi</guid>")
+        assert http.call(.Post, "/api/posts/1/unpublish", api).status == 200
+        assert http.call(.Get, "/@ada/hi").status == 404
+    }
+}
+
 test "readers see a draft only once it is published, and edits wait for the next publish" {
     let blog = Blog.empty("My blog")
     let id = written(mut blog, "First", "one")?

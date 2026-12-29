@@ -10,6 +10,9 @@ pub struct Live {
     pub tags: Vec<str> = []
     pub published_at: i64
     pub updated_at: i64
+    /// The address it was first published at, if it has moved since. Feed readers know a
+    /// post by it.
+    pub born: str = ""
 }
 
 /// A post or page. The draft fields are what the editor changes; readers only get `live`.
@@ -26,6 +29,8 @@ pub struct Post {
     pub tags: Vec<str> = []
     pub updated_at: i64
     pub live: Option<Live>
+    /// Addresses readers were given before, which still lead here.
+    pub moved_from: Vec<str> = []
 }
 
 @derive(std.Json)
@@ -172,6 +177,30 @@ fn free_slug(blog: Blog, post: Post) -> str {
     }
 }
 
+/// How many former addresses a post keeps.
+const MAX_MOVES: u64 = 10
+
+/// `before` with `left` added, without `now`, and no longer than `MAX_MOVES`.
+fn remember(before: Vec<str>, left: str, now: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in before {
+        if s != left && s != now { out.push(s.clone()) }
+    }
+    out.push(left.clone())
+    if out.len() <= MAX_MOVES { return out }
+    let kept: Vec<str> = []
+    for i in out.len() - MAX_MOVES..out.len() { kept.push(out[i].clone()) }
+    kept
+}
+
+/// Where the published post that used to be at `slug` is now.
+pub fn Blog.moved(blog: Blog, slug: str) -> Option<str> {
+    for p in blog.posts {
+        if p.live is .Some(live) && p.moved_from.contains(slug) { return .Some(live.slug.clone()) }
+    }
+    .None
+}
+
 /// Applies one change and returns the id it touched (0 for settings).
 pub fn Blog.apply(mut blog: Blog, change: Change, now: i64) -> u64 fails { EditError } {
     match change {
@@ -183,7 +212,7 @@ pub fn Blog.apply(mut blog: Blog, change: Change, now: i64) -> u64 fails { EditE
             if blog.posts.len() >= MAX_POSTS { fail .TooBig }
             let id = blog.next_id
             blog.next_id += 1
-            blog.posts.push(Post { id, rev: 1, title: "", body: "", slug: "", page: false, updated_at: now, live: .None })
+            blog.posts.push(Post { id, rev: 1, title: "", body: "", slug: "", page: false, updated_at: now, live: .None, moved_from: [] })
             id
         }
         .Save { id, rev, title, body, slug, page, tags } => {
@@ -211,7 +240,16 @@ pub fn Blog.apply(mut blog: Blog, change: Change, now: i64) -> u64 fails { EditE
                 blog.posts[i].rev += 1
             }
             let first: i64 = now
-            if blog.posts[i].live is .Some(old) { first = old.published_at }
+            let born: str = ""
+            if blog.posts[i].live is .Some(old) {
+                first = old.published_at
+                if old.slug != blog.posts[i].slug {
+                    born = if old.born.is_empty() { old.slug.clone() } else { old.born.clone() }
+                    blog.posts[i].moved_from = remember(blog.posts[i].moved_from, old.slug, blog.posts[i].slug)
+                } else {
+                    born = old.born.clone()
+                }
+            }
             let live = Live {
                 title: blog.posts[i].title.clone(),
                 body: blog.posts[i].body.clone(),
@@ -220,6 +258,7 @@ pub fn Blog.apply(mut blog: Blog, change: Change, now: i64) -> u64 fails { EditE
                 tags: blog.posts[i].tags.clone(),
                 published_at: first,
                 updated_at: now,
+                born,
             }
             blog.posts[i].live = .Some(move live)
             id

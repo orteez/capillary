@@ -290,6 +290,8 @@ fn blog_page(site: Site, name: str, route: u32, slug: str, tag: str) -> http.Res
     for p in blog.posts {
         if p.live is .Some(live) && live.slug == slug { return page_response(200, post_page(blog, base, front, live)) }
     }
+    // Not a permanent redirect: another post may take the address later.
+    if blog.moved(slug) is .Some(to) { return http.Response.status(302).with_header("Location", "$base/$to") }
     page_response(404, missing_in_blog(blog, base, front))
 }
 

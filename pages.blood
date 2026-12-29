@@ -1,7 +1,7 @@
 namespace capillary
 
 /// Shown in the footer. Keep it the same as `version` in `package.blood`.
-pub const VERSION: str = "0.1.5"
+pub const VERSION: str = "0.1.6"
 
 fn esc(s: str) -> str { html.escape_text(s) }
 
@@ -100,7 +100,7 @@ pub fn feed(blog: Blog, home: str, site: str) -> str {
     for p in published(blog) {
         let when = http.format_date(std.time.Timestamp { ns: p.published_at * 1_000_000_000 })
         let url = "${esc(home)}/${p.slug}"
-        out.push("<item><title>${esc(p.title)}</title><link>$url</link><guid>$url</guid><pubDate>$when</pubDate><description>${esc(markdown(p.body).replace("src=\"/media/", "src=\"$site/media/"))}</description></item>")
+        out.push("<item><title>${esc(p.title)}</title><link>$url</link><guid>${esc(home)}/${if p.born.is_empty() { p.slug.clone() } else { p.born.clone() }}</guid><pubDate>$when</pubDate><description>${esc(markdown(p.body).replace("src=\"/media/", "src=\"$site/media/"))}</description></item>")
     }
     out.push("</channel></rss>")
     out
