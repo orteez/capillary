@@ -5,7 +5,7 @@ const $ = id => document.getElementById(id)
 const title = $('title'), body = $('body'), slug = $('slug'), page = $('page'), tags = $('tags'), series = $('series')
 const status = $('status'), banner = $('banner'), preview = $('preview')
 
-const server = JSON.parse(document.body.dataset.draft)
+let server = JSON.parse(document.body.dataset.draft)
 const id = server.id
 const key = `capillary:${server.owner}:${id}`
 let rev = server.rev       // the server revision this copy started from
@@ -37,6 +37,20 @@ const store = {
   set(value) { try { localStorage.setItem(key, JSON.stringify(value)); return true } catch { return false } /* full or private */ },
   drop() { try { localStorage.removeItem(key) } catch { /* private */ } },
 }
+// The last copy the server confirmed, kept with the offline pages. A page opened without a
+// connection can be older than what was saved since.
+const OFFLINE = 'capillary-offline'
+const savedAt = `/saved/${server.owner}/${id}`
+async function remember(copy) {
+  try { await (await caches.open(OFFLINE)).put(savedAt, new Response(JSON.stringify(copy))) } catch { /* no cache */ }
+}
+async function newest(page) {
+  try {
+    const known = await (await (await caches.open(OFFLINE)).match(savedAt))?.json()
+    return known && known.rev > page.rev ? known : page
+  } catch { return page }
+}
+
 // False if there is writing that neither the server nor this phone holds.
 function keep() {
   if (dirty) return store.set({ rev, ours, ...fields() })
@@ -123,6 +137,7 @@ function save() {
       rev = reply.rev
       flags = reply
       ours = [mark(reply)]
+      remember(reply)
       failures = 0
       dirty = JSON.stringify(fields()) !== JSON.stringify(sent)
       keep()
@@ -157,6 +172,7 @@ function adopt(theirs) {
   flags = theirs
   if (!slug.value.trim()) slug.value = theirs.slug
   ours = [mark(theirs)]
+  remember(theirs)
   failures = 0
   dirty = !matches(fields(), mark(theirs))
   keep()
@@ -414,7 +430,7 @@ async function act(what, done) {
     say('Offline. Try again.')
   }
 }
-const settled = text => reply => { rev = reply.rev; flags = reply; slug.value = reply.slug; tags.value = reply.tags.join(', '); series.value = reply.series; count(); say(text); actions() }
+const settled = text => reply => { rev = reply.rev; flags = reply; remember(reply); slug.value = reply.slug; tags.value = reply.tags.join(', '); series.value = reply.series; count(); say(text); actions() }
 
 $('publish').onclick = () => {
   if (!title.value.trim()) { notice('Add a title before publishing.'); title.focus(); return }
@@ -443,7 +459,15 @@ $('delete').onclick = e => {
     return
   }
   clearTimeout(armed)
-  act('delete', () => { dirty = false; store.drop(); location.assign('/write') })
+  act('delete', async () => {
+    dirty = false
+    store.drop()
+    try {
+      const cache = await caches.open(OFFLINE)
+      await Promise.all([cache.delete(savedAt), cache.delete(`/write/${id}`)])
+    } catch { /* no cache */ }
+    location.assign('/write')
+  })
 }
 
 // --- The "/" menu ---
@@ -533,6 +557,17 @@ addEventListener('beforeunload', e => { if (!keep()) e.preventDefault() })
 
 // --- Opening ---
 
+if (globalThis.navigator?.serviceWorker) {
+  // The first visit loaded before anything was there to keep it, so fetch it once more.
+  const first = !navigator.serviceWorker.controller
+  navigator.serviceWorker.register('/sw.js').then(() => first && caches.open(OFFLINE).then(c => c.add(`/write/${id}`))).catch(() => {})
+}
+if (globalThis.caches) {
+  server = await newest(server)
+  rev = server.rev
+  flags = server
+  ours = [mark(server)]
+}
 show(server)
 const mine = store.get()
 if (mine && !(mine.slug === server.slug && matches(mine, mark(server)))) {
