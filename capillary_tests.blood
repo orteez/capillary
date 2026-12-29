@@ -386,6 +386,21 @@ test "a writer adds an image, readers see it, and it goes when the blog does" {
     }
 }
 
+test "without a bucket, images are kept in the data folder and served from here" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, Blobs.Files("data/media"), std.sys.Stdio.Null, App(test_site(false)) } {
+        let ada = joined("ada")
+        assert http.call(.Post, "/api/images", as_api(ada, "ada"), GIF).status == 200
+        let file = image_name(std.bytes.of_str(GIF), "gif")
+        let shown = http.call(.Get, "/media/ada/$file", ada)
+        assert shown.status == 200 && body_of(shown) == GIF
+        assert (shown.header("content-type") ?? "") == "image/gif"
+        assert http.call(.Get, "/media/ada/$file").status == 404
+        assert std.sys.Fs.exists("data/media/ada/$file") catch { _ => false }
+        assert http.call(.Post, "/write/account/delete", ada, "current=correct+horse").status == 303
+        assert !(std.sys.Fs.exists("data/media/ada/$file") catch { _ => true })
+    }
+}
+
 test "links into the bucket are signed the way S3 expects" {
     // The worked example from Amazon's Signature Version 4 documentation.
     let bucket = Bucket { endpoint: "https://examplebucket.s3.amazonaws.com", bucket: "examplebucket", zone: "us-east-1", key_id: "AKIAIOSFODNN7EXAMPLE", secret: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" }

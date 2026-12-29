@@ -29,6 +29,7 @@ Names that could pass for part of the site, such as `www`, `admin` or `billing`,
 |---|---|---|
 | `CAPILLARY_PASSWORD` | none, required | The owner's password, at least 8 characters |
 | `DATABASE_URL` | none, required | PostgreSQL. Tables are made at start-up. `sslmode=require` needs TLS 1.3 |
+| `CAPILLARY_LOCAL_IMAGES` | off | `1` keeps images in the data folder, so no R2 settings are needed |
 | `R2_ACCOUNT_ID`, `R2_BUCKET` | none, required | Where images go. `R2_ENDPOINT` replaces the account's address, for another S3-compatible store |
 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | none, required | An R2 API token with object read and write on that bucket |
 | `CAPILLARY_OWNER` | `owner` | The owner's blog name. The owner can suspend other blogs |
@@ -43,6 +44,12 @@ Names that could pass for part of the site, such as `www`, `admin` or `billing`,
 | `PORT` | `8080` | |
 | `CAPILLARY_DATA` | `data` | Read only, to import from a version that kept files here |
 | `CAPILLARY_ASSETS` | `static` | |
+
+## Try it without R2
+
+Set `CAPILLARY_LOCAL_IMAGES=1` and images are kept in the data folder (`data/media`), so only
+PostgreSQL is needed. It is for testing: switching to R2 later doesn't copy those images across, and
+the privacy page still says images are in R2.
 
 ## Deploy
 
