@@ -48,8 +48,7 @@ Names that could pass for part of the site, such as `www`, `admin` or `billing`,
 ## Try it without R2
 
 Set `CAPILLARY_LOCAL_IMAGES=1` and images are kept in the data folder (`data/media`), so only
-PostgreSQL is needed. It is for testing: switching to R2 later doesn't copy those images across, and
-the privacy page still says images are in R2.
+PostgreSQL is needed. It is for testing: switching to R2 later doesn't copy those images across.
 
 ## Deploy
 
@@ -70,6 +69,23 @@ Compose runs Postgres beside the app. Back up both the database and the R2 bucke
 
 ```sh
 docker compose exec db pg_dump -U capillary capillary > capillary.sql
+```
+
+To do that every night, keeping two weeks, on a Linux host with systemd:
+
+```sh
+install -D scripts/backup.sh ~/.local/bin/capillary-backup
+cp scripts/capillary-backup.service scripts/capillary-backup.timer ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now capillary-backup.timer
+loginctl enable-linger   # so it runs while you are signed out
+```
+
+It saves the database and the data folder to `~/capillary-backups`. Under Compose, set
+`APP_CONTAINER=capillary-app-1` and `DB_CONTAINER=capillary-db-1`. It does not copy the R2 bucket,
+and the files stay on the same machine. To restore the database:
+
+```sh
+gunzip -c nightly-db-….sql.gz | docker exec -i capillary-db psql -U capillary capillary
 ```
 
 ### Moving from files

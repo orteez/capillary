@@ -95,6 +95,7 @@ fn serve(data: str, owner: str, port: u64, public: bool) needs { Store, Blobs, s
         secure_cookie: (std.sys.Env.var("CAPILLARY_INSECURE_COOKIE") ?? "") != "1",
         assets: std.sys.Env.var("CAPILLARY_ASSETS") ?? "static",
         contact: std.sys.Env.var("CAPILLARY_CONTACT") ?? "",
+        local_images: (std.sys.Env.var("CAPILLARY_LOCAL_IMAGES") ?? "") == "1",
     }
     let addr = if public { http.ANY_ADDR } else { http.LOOPBACK }
 

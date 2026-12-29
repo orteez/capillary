@@ -79,6 +79,7 @@ priv fn test_site(subdomains: bool) -> Site {
         secure_cookie: true,
         assets: "static",
         contact: "",
+        local_images: false,
     }
 }
 
@@ -399,6 +400,12 @@ test "without a bucket, images are kept in the data folder and served from here"
         assert http.call(.Post, "/write/account/delete", ada, "current=correct+horse").status == 303
         assert !(std.sys.Fs.exists("data/media/ada/$file") catch { _ => true })
     }
+}
+
+test "the privacy page says where images are kept" {
+    assert privacy_page("", false).contains("Cloudflare R2")
+    assert !privacy_page("", true).contains("Cloudflare")
+    assert privacy_page("", true).contains("kept on the server")
 }
 
 test "links into the bucket are signed the way S3 expects" {
