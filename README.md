@@ -105,6 +105,7 @@ The footer shows the version. Every pull request raises it by 0.0.1, in both `pa
 ```sh
 blood test && blood check   # server
 node --test test/*.test.mjs           # editor text operations
+node bench/run.mjs                    # speed and size, see PERFORMANCE.md
 ```
 
 ## What's here
