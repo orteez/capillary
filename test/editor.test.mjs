@@ -250,3 +250,14 @@ test('a page kept from before newer saves opens with what was saved last', async
   assert.equal(server.draft.body, 'and more')
   assert.match(kept.get('/saved/ada/1'), /and more/)
 })
+
+test('publishing shows the address readers can use', async t => {
+  const server = fakeServer()
+  const save = server.fetch
+  server.fetch = async (path, options) => path.endsWith('/publish')
+    ? { status: 200, ok: true, json: async () => ({ ...server.draft, published: true, live_url: 'https://blog.example/@ada/walk' }) }
+    : save(path, options)
+  const editor = await open(t, server)
+  await editor.tap('publish')
+  assert.equal(editor.notice(), 'Readers can see it at https://blog.example/@ada/walk')
+})

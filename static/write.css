@@ -106,6 +106,8 @@ body.editor { display: flex; flex-direction: column; box-sizing: border-box; hei
 #status { flex: 1; min-width: 0; font-size: .85rem; line-height: 1.2; text-align: center; color: var(--soft); }
 #banner { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .5rem 1rem; background: var(--wash); border-bottom: 1px solid var(--line); font-size: .95rem; }
 #banner button { background: var(--bg); }
+#banner { overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
+#describe { padding: .5rem 1rem; border-bottom: 1px solid var(--line); color: var(--soft); font-size: .95rem; }
 #nearly { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .5rem 1rem; border-bottom: 1px solid var(--line); font-size: .95rem; }
 #nearly[hidden] { display: none; }
 #continue { margin-top: .5rem; }

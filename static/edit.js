@@ -90,8 +90,16 @@ export function image(text, start, end, url = '') {
   return edit(start, end, insert, start + (url ? insert.length : alt.length + 4))
 }
 
-// An uploaded picture gets a paragraph of its own.
-export const photo = (text, start, end, url) => block(`![](${url})`)(text, start, end)
+// An uploaded picture gets a paragraph of its own, with the caret where its description goes.
+export const photo = (text, start, end, url) => {
+  const made = block(`![](${url})`)(text, start, end)
+  const at = made.from + made.insert.lastIndexOf('![') + 2
+  return { ...made, start: at, end: at }
+}
+
+// Whether the caret is where an image's description goes.
+export const inDescription = (text, at) =>
+  /!\[[^\]\n]*$/.test(text.slice(0, at)) && /^[^\]\n]*\]\(/.test(text.slice(at))
 
 export function rule(text, start, end) {
   const before = text.slice(0, start)
