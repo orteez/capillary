@@ -8,6 +8,13 @@ pub enum StoreError {
 /// The database or the image bucket couldn't be reached, or refused.
 pub struct Down { pub why: str }
 
+/// Which published text `reading` brings back.
+pub enum Bodies {
+    Titles
+    One(str)
+    All
+}
+
 /// Every writer's account and blog, and which images each has added. Each account is kept
 /// whole, so one writer's save touches only their own.
 pub service Store {
@@ -18,6 +25,9 @@ pub service Store {
     fn recall(name: str) -> Option<str> fails { Down }
     fn keep(name: str, value: str) -> str fails { Down }
     fn find(name: str) -> Option<Account> fails { Down }
+    /// An account for showing to readers: its published posts, with their text only where
+    /// `bodies` asks. Drafts may be missing or blank, so it is never written back.
+    fn reading(name: str, bodies: Bodies) -> Option<Account> fails { Down }
     fn names() -> Vec<str> fails { Down }
     /// The blogs that asked to be on Discover.
     fn directory() -> Vec<Listing> fails { Down }
@@ -101,6 +111,8 @@ pub layer Store.Memory: Store {
     }
 
     fn find(name: str) -> Option<Account> { std.sync.Shared.with_mutex(all, { a => find_in(a, name) }) }
+
+    fn reading(name: str, bodies: Bodies) -> Option<Account> { std.sync.Shared.with_mutex(all, { a => find_in(a, name) }) }
 
     fn names() -> Vec<str> { std.sync.Shared.with_mutex(all, { a => names_in(a) }) }
 

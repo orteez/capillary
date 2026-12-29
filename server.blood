@@ -221,6 +221,13 @@ fn open_account(name: str) -> Option<Account> needs { Store } fails { Down } {
     .Some(move account)
 }
 
+/// `open_account` for readers, with only what the page shows.
+fn open_reader(name: str, bodies: Bodies) -> Option<Account> needs { Store } fails { Down } {
+    let .Some(account) = Store.reading(name, bodies)? else { return .None }
+    if account.suspended { return .None }
+    .Some(move account)
+}
+
 /// Names one password of one account, so a session ends when either is replaced.
 fn fingerprint(account: Account) -> str {
     let sum: u64 = 0
@@ -281,7 +288,8 @@ fn path_id(req: http.Request) -> u64 {
 /// A reader's page from one blog: its home (all posts, or those with `tag`), its feed, or
 /// the post at `slug`.
 fn blog_page(site: Site, name: str, route: u32, slug: str, tag: str) -> http.Response needs { Store } fails { Down } {
-    let .Some(account) = open_account(name)? else { return not_found() }
+    let bodies = if route == HOME { Bodies.Titles } else if route == FEED { Bodies.All } else { Bodies.One(slug.clone()) }
+    let .Some(account) = open_reader(name, bodies)? else { return not_found() }
     let base = if site.subdomains { "" } else { "/@${account.name}" }
     let blog = account.blog.clone()
     let front = if site.subdomains { site.base_url.clone() } else { "" }
@@ -304,7 +312,7 @@ fn blog_page(site: Site, name: str, route: u32, slug: str, tag: str) -> http.Res
 /// here.
 fn picture(name: str, file: str, viewer: str) -> http.Response needs { Store, Blobs } fails { Down } {
     if !is_image_name(file) { return not_found() }
-    let .Some(account) = open_account(name)? else { return not_found() }
+    let .Some(account) = open_reader(name, .All)? else { return not_found() }
     if !is_published_image(account.blog, file) && viewer != name { return not_found() }
     if !Store.images(name)?.contains(file) { return not_found() }
     // Asked again every time, so an image taken down stops being handed out.
@@ -508,7 +516,7 @@ fn answer(config: Site, attempts: std.sync.Shared<std.sync.Mutex<Vec<Attempt>>>,
         let domain = query(req, "domain")
         if domain == without_port(authority(config)) { return http.Response.status(200) }
         let .Some(name) = config.subdomain(domain) else { return not_found() }
-        return if open_account(name)?.is_some() { http.Response.status(200) } else { not_found() }
+        return if open_reader(name, .Titles)?.is_some() { http.Response.status(200) } else { not_found() }
     }
 
     if req.method() is .Post && !same_origin(req) { return http.Response.status(403) }

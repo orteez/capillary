@@ -38,6 +38,14 @@ if (pass === 'first') {
   await expect(409, '/api/posts/1', { cookie: ada, as, json: post })
   await expect(200, '/api/posts/1/publish', { cookie: ada, as, json: {} })
   assert.match((await expect(200, '/@ada/walk')).text, /été/)
+  // What readers' pages are built from: a page in the menu, a post that moved, and a NUL,
+  // which Postgres cannot read out of JSON.
+  await expect(303, '/write/new', { cookie: ada, method: 'POST' })
+  const about = { rev: 1, title: 'About "me" \\ \u0000', body: 'pagetext \u0000 end', slug: 'about', page: true, tags: [] }
+  await expect(200, '/api/posts/2', { cookie: ada, as, json: about })
+  await expect(200, '/api/posts/2/publish', { cookie: ada, as, json: {} })
+  await expect(200, '/api/posts/2', { cookie: ada, as, json: { ...about, rev: 2, slug: 'about-me' } })
+  await expect(200, '/api/posts/2/publish', { cookie: ada, as, json: {} })
   assert.match((await expect(200, '/discover')).text, /Walk/)
 
   const image = JSON.parse((await expect(200, '/api/images', { cookie: ada, as, raw: GIF })).text).url
@@ -58,6 +66,17 @@ if (pass === 'first') {
 } else {
   const ada = await signIn('ada', 'second-password')
   assert.match((await expect(200, '/@ada/walk')).text, /quoted/)
+  const home = (await expect(200, '/@ada')).text
+  assert.match(home, /href="\/@ada\/walk">Walk/)
+  assert.match(home, /href="\/@ada\/about-me">About &quot;me&quot; \\/)
+  const walk = (await expect(200, '/@ada/walk')).text
+  assert.match(walk, /about-me/)
+  assert.doesNotMatch(walk, /pagetext/)
+  assert.match((await expect(200, '/@ada/about-me')).text, /pagetext/)
+  assert.equal((await expect(302, '/@ada/about')).location, '/@ada/about-me')
+  const feed = (await expect(200, '/@ada/feed.xml')).text
+  assert.match(feed, /quoted/)
+  assert.doesNotMatch(feed, /pagetext/)
   assert.match((await expect(200, '/write/images', { cookie: ada })).text, /1 of 200/)
   assert.match((await expect(200, '/write/account/export', { cookie: ada })).text, /walking/)
   await expect(303, '/write/account/delete', { cookie: ada, form: { current: 'second-password' } })
