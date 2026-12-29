@@ -63,6 +63,10 @@ const MAX_FAILURES: u64 = 10
 const MAX_ADDRESS_FAILURES: u64 = 30
 const MAX_SIGNUPS: u64 = 5
 const TRACKED: u64 = 2_000
+/// What one writer may send in a window. Typing saves at most once every 0.9 seconds, so
+/// 667 times in ten minutes.
+const MAX_WRITES: u64 = 1_200
+const MAX_UPLOADS: u64 = 60
 const COOKIE: str = "capillary"
 
 const HOME: u32 = 0
@@ -666,6 +670,15 @@ fn answer(config: Site, attempts: std.sync.Shared<std.sync.Mutex<Vec<Attempt>>>,
     // Another site can't add this header. Naming the writer also stops a tab left open
     // for one account from saving into another.
     if api && (req.header("x-capillary") ?? "") != name { return http.Response.status(if req.header("x-capillary").is_none() { 403 } else { 401 }) }
+
+    // So that no one writer can keep the server busy, or fill the disk quickly.
+    if req.method() is .Post && name != config.owner {
+        let (key, limit): (str, u64) = if route == UPLOAD { ("upload $name", MAX_UPLOADS) } else { ("write $name", MAX_WRITES) }
+        let now = now_secs()
+        if !std.sync.Shared.with_mutex(attempts, { mut a => allow(mut a, key, limit, now) }) {
+            return http.Response.json(429, Refused { error: "That's a lot at once. Wait ten minutes and try again." })
+        }
+    }
 
     if route == LIST {
         let others: Vec<Account> = []

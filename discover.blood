@@ -98,6 +98,22 @@ fn find_posts(all: Vec<Listing>, q: str, tag: str) -> Vec<Found> {
 }
 
 /// A search finds blogs by name, title or description; a tag finds those that use it.
+/// How many of one blog's posts "Latest posts" shows, so that none can fill it.
+const LATEST_EACH: u64 = 3
+
+/// The newest posts, no more than `LATEST_EACH` from any one blog. `posts` is newest first.
+fn spread(posts: Vec<Found>) -> Vec<Found> {
+    let out: Vec<Found> = []
+    let taken: std.OrderedMap<str, u64> = std.OrderedMap.new()
+    for p in posts {
+        let n = taken.get_cloned(p.name) ?? 0
+        if n >= LATEST_EACH { continue }
+        taken.insert(p.name.clone(), n + 1)
+        out.push(p.clone())
+    }
+    out
+}
+
 fn find_blogs(all: Vec<Listing>, q: str, tag: str) -> Vec<Listing> {
     let out: Vec<Listing> = []
     for blog in all {
@@ -164,7 +180,9 @@ pub fn discover_page(site: Site, all: Vec<Listing>, raw_q: str, raw_tag: str) ->
         return discover_page(site, all, "", q)
     }
     let tag = clean_tag(raw_tag)
-    let posts = find_posts(all, q, tag)
+    let found = find_posts(all, q, tag)
+    // A search or a tag shows every match.
+    let posts = if q.is_empty() && tag.is_empty() { spread(found) } else { found }
     let blogs = find_blogs(all, q, tag)
 
     let main = "<h1>Discover</h1><form class=\"search\" action=\"/discover\" role=\"search\"><input type=\"search\" name=\"q\" value=\"${esc(shown)}\" placeholder=\"Blogs, posts, #tags\" aria-label=\"Search blogs, posts and tags\" maxlength=\"100\"><button class=\"primary\">Search</button></form>"

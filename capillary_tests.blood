@@ -485,6 +485,42 @@ test "a recovery code is written and read without capitals or dashes mattering" 
     assert recovery_hash("ada", code) != recovery_hash("bob", code)
 }
 
+test "one writer can't save or upload without end" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, Blobs.Memory, std.sys.Stdio.Null, App(test_site(false)) } {
+        let ada = joined("ada")
+        let api = as_api(ada, "ada")
+        for i in 0..60 {
+            assert http.call(.Post, "/api/images", api, GIF).status == 200
+        }
+        assert http.call(.Post, "/api/images", api, GIF).status == 429
+        assert http.call(.Post, "/write/new", ada).status == 303
+        for i in 0..1_199 {
+            assert http.call(.Post, "/api/preview", api, "{\"body\":\"x\"}").status == 200
+        }
+        assert http.call(.Post, "/api/posts/1", api, POST_BODY).status == 429
+        // Reading is never counted, and another writer isn't held back.
+        assert http.call(.Get, "/write", ada).status == 200
+        let bob = joined("bob")
+        assert http.call(.Post, "/write/new", bob).status == 303
+    }
+}
+
+test "one blog can't fill the latest posts, but a search finds them all" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, Blobs.Memory, std.sys.Stdio.Null, App(test_site(false)) } {
+        let ada = joined("ada")
+        let api = as_api(ada, "ada")
+        assert http.call(.Post, "/write/settings", ada, "title=Ada&intro=x&listed=1").status == 303
+        for i in 1..6 {
+            assert http.call(.Post, "/write/new", ada).status == 303
+            assert http.call(.Post, "/api/posts/$i", api, "{\"rev\":1,\"title\":\"Walk $i\",\"body\":\"b\",\"slug\":\"walk-$i\",\"page\":false}").status == 200
+            assert http.call(.Post, "/api/posts/$i/publish", api).status == 200
+        }
+        let latest = body_of(http.call(.Get, "/discover"))
+        assert latest.split("/@ada/walk-").len() == 4 && latest.contains("5 posts")
+        assert body_of(http.call(.Get, "/discover?q=walk")).split("/@ada/walk-").len() == 6
+    }
+}
+
 const GIF: str = "GIF89a-not-really-a-picture"
 
 test "a writer adds an image, readers see it, and it goes when the blog does" {
