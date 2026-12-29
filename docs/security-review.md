@@ -24,6 +24,8 @@ No high findings. One medium finding, that a deleted blog's name could be taken 
 
 ## Checked
 
+- **Compression (added in 0.1.22):** pages hold no secret token beside text a stranger can choose, so
+  compressing them gives nothing away.
 - **Script injection:** raw HTML in Markdown is escaped and script links are dropped (now a test).
   Pages also send a Content-Security-Policy that allows only the site's own scripts, and blogs carry none.
 - **Cross-site requests:** the cookie is `HttpOnly`, `Secure` and `SameSite=Lax`, a POST from another

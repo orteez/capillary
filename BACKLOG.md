@@ -7,7 +7,6 @@ measurements in [PERFORMANCE.md](PERFORMANCE.md), and what counts as success in
 - [ ] Requests handled more than one at a time, or two copies behind the proxy. Put off: the
       library's threaded server can't be given the database, and several processes would multiply
       the sign-in limits, for waits of tens of milliseconds today
-- [ ] Compression, and asset addresses the phone can keep
 - [ ] Open the editor offline, and list unsent writing
 - [ ] Show the address after publishing; bring the photo button into view; describe images
 - [ ] Backups copied off the machine (needs a destination)
@@ -32,6 +31,7 @@ measurements in [PERFORMANCE.md](PERFORMANCE.md), and what counts as success in
 - [x] Limits against abuse of open sign-up (saves, uploads, Discover listing)
 - [x] A security review, and its fixes ([docs/security-review.md](docs/security-review.md))
 - [x] A deleted blog's name stays reserved
+- [x] Compression, and files the phone can keep
 
 ## Needs a person
 

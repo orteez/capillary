@@ -136,3 +136,12 @@ Postgres keeps a copy of each published post without its text, and reader pages 
 that. A post in a blog of 500 takes 1.3 ms (was 10), the home page 1.4 (was 11), and Discover with
 100 blogs of 50 posts 20 (was 74), inside its budget. Saving a very long post costs a little more,
 19 ms against 16 at 195 KB, to make that copy.
+
+## 0.1.22: compression, and files the phone keeps
+
+Text is sent with Brotli, and stylesheets and scripts carry a tag, so a phone that has them is told
+they haven't changed. In the slowed phone, opening the editor again moves 4 KB (was 59) and is ready
+in 550 ms (was 760), inside its budget; a first visit to a post moves 5 KB (was 10). A feed is now 20
+posts, 85 KB where 500 posts made 2.1 MB. Two budgets are still missed, both from handling one request
+at a time.
+

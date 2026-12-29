@@ -828,11 +828,12 @@ pub layer App(move site: Site): http.App needs { Store, Blobs, std.sys.Clock, st
 
     fn handle(mut req: http.Request) -> http.Response {
         if http.unmatched_response(req) is .Some(answer) { return unmatched(req, move answer) }
-        answer(config, attempts, req) catch {
+        let made = answer(config, attempts, req) catch {
             Down { why } => {
                 std.sys.Stdio.eprintln("capillary: $why")
                 http.Response.text(503, "The site can't reach its storage just now. Try again shortly.")
             }
         }
+        deliver(req, move made)
     }
 }

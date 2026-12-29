@@ -1,7 +1,7 @@
 namespace capillary
 
 /// Shown in the footer. Keep it the same as `version` in `package.blood`.
-pub const VERSION: str = "0.1.21"
+pub const VERSION: str = "0.1.22"
 
 fn esc(s: str) -> str { html.escape_text(s) }
 

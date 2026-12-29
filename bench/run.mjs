@@ -117,7 +117,7 @@ put('weight.editor', await weigh('/write/1', signed))
 put('landing_ms', await timed('/'))
 put('stylesheet_ms', await timed('/static/style.css'))
 {
-  const style = must(await get('/static/style.css', { headers: { 'Accept-Encoding': 'gzip' } })).headers
+  const style = must(await get('/static/style.css', { headers: { 'Accept-Encoding': 'br, gzip' } })).headers
   put('delivery.compressed', 'content-encoding' in style)
   put('delivery.can_revalidate', 'etag' in style || 'last-modified' in style)
 }
