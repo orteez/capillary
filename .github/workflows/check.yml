@@ -23,3 +23,4 @@ jobs:
       - uses: actions/checkout@v4
       # The image build runs the Blood tests.
       - run: docker build -t capillary .
+      - run: sh test/postgres.sh capillary

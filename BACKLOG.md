@@ -4,7 +4,6 @@ Worked through in order, one pull request each. The reasons are in [REVIEW.md](R
 measurements in [PERFORMANCE.md](PERFORMANCE.md), and what counts as success in
 [docs/goals.md](docs/goals.md).
 
-- [ ] CI tests against a real Postgres
 - [ ] Posts in their own table (also settles old links, the size limit and Discover's cost)
 - [ ] Series: posts in order, with previous and next, and "continue in a new part" (after the posts table)
 - [ ] A way back in after a forgotten password
@@ -28,6 +27,7 @@ measurements in [PERFORMANCE.md](PERFORMANCE.md), and what counts as success in
 - [x] A time limit on database queries, and failed saves and uploads logged
 - [x] A limit on a whole blog's size
 - [x] Warn before a post or blog reaches its limit
+- [x] CI tests against a real Postgres
 
 ## Needs a person
 
