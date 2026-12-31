@@ -140,6 +140,7 @@ node bench/run.mjs                    # speed and size, see PERFORMANCE.md
   Readers can load an image only while something published uses it; otherwise only its writer can.
 - Each blog has a theme, chosen in **Blog settings**: **Paper** (light or dark, the default) or **Blood**
   (dark, red and monospaced, after [blood-lang.org](https://blood-lang.org/)).
+- A writer can say what language they write in, for screen readers and translators.
 - Writers can change their password, download everything, or delete their blog at `/write/account`.
 - Drafts autosave. Readers see changes only after **Publish** / **Update**.
 - The editor keeps a copy on the phone until the server has it, and asks before overwriting a post

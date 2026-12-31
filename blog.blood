@@ -44,6 +44,8 @@ pub struct Blog {
     pub listed: bool = false
     /// How readers see it: a name from `THEMES`, or "" for the first one.
     pub theme: str = ""
+    /// The language it is written in: a code from `LANGUAGES`, or "" for the first one.
+    pub lang: str = ""
     pub next_id: u64
     pub posts: Vec<Post>
 }
@@ -56,7 +58,7 @@ pub enum Change {
     Publish { id: u64 }
     Unpublish { id: u64 }
     Delete { id: u64 }
-    Settings { title: str, intro: str, listed: bool, theme: str }
+    Settings { title: str, intro: str, listed: bool, theme: str, lang: str }
 }
 
 @derive(Copy)
@@ -83,6 +85,23 @@ pub fn is_theme(name: str) -> bool {
     false
 }
 
+/// The languages a writer can say their blog is in, as (code, its own name). Screen readers
+/// and translators go by it. Those written right to left are left out, as the pages aren't
+/// laid out for them. "und" says nothing, for a language not listed.
+pub const LANGUAGES: [(str, str); 19] = [("", "English"), ("es", "Español"), ("fr", "Français"), ("de", "Deutsch"), ("pt", "Português"), ("it", "Italiano"), ("nl", "Nederlands"), ("sv", "Svenska"), ("pl", "Polski"), ("tr", "Türkçe"), ("ru", "Русский"), ("uk", "Українська"), ("el", "Ελληνικά"), ("hi", "हिन्दी"), ("id", "Bahasa Indonesia"), ("vi", "Tiếng Việt"), ("zh", "中文"), ("ja", "日本語"), ("und", "Another language")]
+
+pub fn is_language(code: str) -> bool {
+    for l in LANGUAGES {
+        if l.0 == code { return true }
+    }
+    false
+}
+
+/// What a page of `blog` puts in its `lang` attribute. Empty means unknown.
+pub fn Blog.page_lang(blog: Blog) -> str {
+    if blog.lang == "und" { "" } else if blog.lang.is_empty() { "en" } else { blog.lang.clone() }
+}
+
 pub const DEFAULT_INTRO: str = "Hello. This is my blog."
 pub const MAX_POSTS: u64 = 500
 pub const MAX_BODY: u64 = 200_000
@@ -93,7 +112,7 @@ pub const MAX_INTRO: u64 = 20_000
 pub const MAX_BLOG: u64 = 15_000_000
 
 pub fn Blog.empty(title: str) -> Blog {
-    Blog { title: title.clone(), intro: DEFAULT_INTRO, theme: "", next_id: 1, posts: [] }
+    Blog { title: title.clone(), intro: DEFAULT_INTRO, theme: "", lang: "", next_id: 1, posts: [] }
 }
 
 pub fn Blog.index_of(blog: Blog, id: u64) -> u64 fails { EditError } {
@@ -364,13 +383,14 @@ pub fn Blog.apply(mut blog: Blog, change: Change, now: i64) -> u64 fails { EditE
             blog.posts = kept
             id
         }
-        .Settings { title, intro, listed, theme } => {
+        .Settings { title, intro, listed, theme, lang } => {
             if title.len() > MAX_TITLE || intro.len() > MAX_INTRO { fail .TooLong }
             blog.room_for(blog.intro.len(), intro.len())?
             blog.title = title.clone()
             blog.intro = intro.clone()
             blog.listed = listed
             blog.theme = if is_theme(theme) { theme.clone() } else { "" }
+            blog.lang = if is_language(lang) { lang.clone() } else { "" }
             0
         }
     }
