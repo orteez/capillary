@@ -30,10 +30,11 @@ fn tag_of(bytes: [u8]) -> str {
 pub fn deliver(req: http.Request, move answer: http.Response) -> http.Response {
     if answer.status != 200 { return answer }
     let out = move answer
-    if (out.header("cache-control") ?? "") == "no-cache" {
+    let cache = out.header("cache-control") ?? ""
+    if cache.ends_with("no-cache") {
         let tag = tag_of(out.body.as_bytes())
         if (req.header("if-none-match") ?? "").contains(tag) {
-            let unchanged = http.Response.status(304).with_header("ETag", tag).with_header("Cache-Control", "no-cache")
+            let unchanged = http.Response.status(304).with_header("ETag", tag).with_header("Cache-Control", cache)
             // `status` fills in a line of text, and this answer must have none.
             unchanged.body = .Empty
             return unchanged

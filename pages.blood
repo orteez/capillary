@@ -1,7 +1,7 @@
 namespace capillary
 
 /// Shown in the footer. Keep it the same as `version` in `package.blood`.
-pub const VERSION: str = "0.1.31"
+pub const VERSION: str = "0.1.32"
 
 fn esc(s: str) -> str { html.escape_text(s) }
 
@@ -224,7 +224,7 @@ fn contact_line(contact: str) -> str {
 }
 
 pub fn privacy_page(contact: str, image_host: str) -> str {
-    let images = if image_host.is_empty() { "Images are kept on the server that runs this site." } else { "Images are kept in and served by ${esc(image_host)}, which sees your visit when one loads." }
+    let images = if image_host.is_empty() { "Images are kept on the server that runs this site." } else { "Images are kept in and served by ${esc(image_host)}, which sees your visit when one loads. A link to an image that a page has already given out can work for up to two hours, even if you then unpublish it." }
     site_page("Privacy", "", "<h1>Privacy</h1><h2>What is stored</h2><p>Your blog name, salted hashes of your password and recovery code, your posts and drafts, the images you upload, and your blog's settings. No email address is asked for.</p><h2>Cookies and tracking</h2><p>One cookie keeps you signed in, for up to 30 days. There are no analytics, advertising or tracking scripts.</p><h2>On your device</h2><p>The editor keeps a copy of unsaved writing in your browser until the server has it. It also keeps the posts you open, so they work without a connection; signing out removes those.</p><h2>Visitor addresses</h2><p>Network addresses are held in memory for a few minutes to limit repeated sign-in attempts. The network and proxy in front of this site may keep their own logs.</p><h2>Images in posts</h2><p>An uploaded image is public while a published post, page or home text uses it. Otherwise only you can see it, signed in. It stays stored until you remove it or delete the blog. $images The editor removes a photo\'s location and camera details before sending it; animated GIFs are sent as they are. Linked images are loaded from wherever the writer linked them, so that host sees your visit.</p><h2>Leaving</h2><p>Under Account you can download everything you wrote and delete your blog, images included. Copies may remain in backups for a while. The deleted blog's name stays reserved, so nobody else can take it.</p><h2>Questions</h2><p>${contact_line(contact)}</p>")
 }
 

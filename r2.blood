@@ -17,8 +17,11 @@ pub fn image_host(endpoint: str) -> str {
     "a storage provider"
 }
 
-/// How long a link to an image works.
-pub const LINK_SECS: u64 = 300
+/// How long one link to an image is handed out. The same link each time lets a browser use
+/// the copy it has, instead of downloading the image again.
+pub const LINK_WINDOW: u64 = 3_600
+/// How long a link works. One handed out at the end of its window still has a whole window.
+pub const LINK_SECS: u64 = 7_200
 
 fn bytes_of(s: str) -> Vec<u8> { std.slice.to_vec(std.bytes.of_str(s)) }
 
@@ -51,12 +54,22 @@ fn signature(b: Bucket, when: str, canonical: str) -> str {
 
 /// A query that lets whoever holds it GET `path` on `host` for `expires` seconds. Keys here
 /// are only letters, digits, dashes, dots and slashes, so the path needs no escaping.
-pub fn presigned_query(b: Bucket, host: str, path: str, secs: i64, expires: u64) -> str {
+///
+/// `extra` is more of the query, starting with `&`, already escaped and in the order the
+/// signature wants: after `X-Amz-SignedHeaders`, by name.
+pub fn presigned_query(b: Bucket, host: str, path: str, secs: i64, expires: u64, extra: str) -> str {
     let when = amz_date(secs)
     let day: view str = when[0..8]
-    let query = "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=${b.key_id}%2F$day%2F${b.zone}%2Fs3%2Faws4_request&X-Amz-Date=$when&X-Amz-Expires=$expires&X-Amz-SignedHeaders=host"
+    let query = "X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=${b.key_id}%2F$day%2F${b.zone}%2Fs3%2Faws4_request&X-Amz-Date=$when&X-Amz-Expires=$expires&X-Amz-SignedHeaders=host$extra"
     let canonical = "GET\n$path\n$query\nhost:$host\n\nhost\nUNSIGNED-PAYLOAD"
     "$query&X-Amz-Signature=${signature(b, when, canonical)}"
+}
+
+/// The query of the link to an image at `secs`. It is signed as at the start of the window,
+/// and asks the bucket to say the browser may keep what it gets.
+pub fn image_query(b: Bucket, host: str, path: str, secs: i64) -> str {
+    let window = LINK_WINDOW.to_i64()
+    presigned_query(b, host, path, secs - secs % window, LINK_SECS, "&response-cache-control=private%2C%20max-age%3D$LINK_WINDOW")
 }
 
 fn Bucket.host(b: Bucket) -> str {
@@ -69,7 +82,7 @@ fn Bucket.host(b: Bucket) -> str {
 pub service Blobs {
     fn put(key: str, bytes: Vec<u8>, kind: str) fails { Down }
     fn delete(key: str) fails { Down }
-    /// An address the reader's browser can fetch `key` from for a short while.
+    /// An address the reader's browser can fetch `key` from for a while.
     fn link(key: str) -> str
     /// The bytes themselves, from a store the reader's browser can't be sent to. `.None` if
     /// it is to use `link`.
@@ -162,6 +175,6 @@ pub layer Blobs.R2(move bucket: Bucket): Blobs needs { http.Client, std.sys.Cloc
     fn link(key: str) -> str {
         let path = "/${b.bucket}/$key"
         let now = std.sys.Clock.wall().ns / 1_000_000_000
-        "${b.endpoint}$path?${presigned_query(b, b.host(), path, now, LINK_SECS)}"
+        "${b.endpoint}$path?${image_query(b, b.host(), path, now)}"
     }
 }
