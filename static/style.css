@@ -33,26 +33,35 @@ footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--line);
 .date { margin: 0 0 1.75rem; }
 .series { color: var(--soft); margin: -1rem 0 1.75rem; }
 .parts { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 1.5rem; margin: 2rem 0 1rem; }
-.parts a[rel=next] { margin-left: auto; }
+.parts a[rel=next] { margin-inline-start: auto; }
 .linked { margin-top: 2.5rem; }
 .linked h2 { font-size: 1rem; color: var(--soft); }
-.tags a { display: inline-block; margin-right: .6rem; padding: .2rem 0; }
+.tags a { display: inline-block; margin-inline-end: .6rem; padding: .2rem 0; }
 
 img { max-width: 100%; height: auto; border-radius: 4px; }
 pre { overflow-x: auto; padding: .85rem 1rem; background: var(--wash); border-radius: 6px; line-height: 1.5; }
 code { font: .9em ui-monospace, SFMono-Regular, Menlo, monospace; }
 :not(pre) > code { padding: .1em .3em; background: var(--wash); border-radius: 4px; }
-blockquote { margin-inline: 0; padding-left: 1.1rem; border-left: 2px solid var(--link); }
+blockquote { margin-inline: 0; padding-inline-start: 1.1rem; border-inline-start: 2px solid var(--link); }
 li { margin: .2rem 0; }
-li:has(> input[type=checkbox]:first-child) { list-style: none; margin-left: -1.4rem; }
-li > input[type=checkbox] { margin: 0 .35rem 0 0; accent-color: var(--link); }
+li:has(> input[type=checkbox]:first-child) { list-style: none; margin-inline-start: -1.4rem; }
+li > input[type=checkbox] { margin: 0; margin-inline-end: .35rem; accent-color: var(--link); }
+/* In a spaced-out list the words are a paragraph, which would start under the box. */
+li > input[type=checkbox] + p { display: inline; }
 table { display: block; overflow-x: auto; border-collapse: collapse; }
-td, th { padding: .4rem 1.25rem .4rem 0; border-bottom: 1px solid var(--line); text-align: left; }
+td, th { padding-block: .4rem; padding-inline: 0 1.25rem; border-bottom: 1px solid var(--line); text-align: start; }
+/* Each paragraph and line reads in the direction of its own words. */
+:is(main, #preview) :is(h1, h2, h3, h4, p:not(.date), li:not(:has(> p)), td, th), textarea, .mirror { unicode-bidi: plaintext; }
+/* A date is in English wherever it sits. */
+time { direction: ltr; unicode-bidi: isolate; }
+/* Code reads left to right in any language. */
+pre, code { direction: ltr; unicode-bidi: isolate; }
+pre { text-align: left; }
 hr { border: 0; border-top: 1px solid var(--line); margin: 2.5rem 0; }
 /* The tap flash is off, so pressed things show it themselves. */
 a:active, button:active, summary:active { opacity: .6; }
 .mark .vein { stroke: var(--bg); }
-footer a + a { margin-left: 1.25rem; }
-footer.legal a + a { margin-left: 0; }
+footer a + a { margin-inline-start: 1.25rem; }
+footer.legal a + a { margin-inline-start: 0; }
 footer.legal { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; }
-footer.legal span { margin-left: auto; }
+footer.legal span { margin-inline-start: auto; }

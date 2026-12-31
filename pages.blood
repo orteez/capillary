@@ -1,7 +1,7 @@
 namespace capillary
 
 /// Shown in the footer. Keep it the same as `version` in `package.blood`.
-pub const VERSION: str = "0.1.36"
+pub const VERSION: str = "0.1.37"
 
 fn esc(s: str) -> str { html.escape_text(s) }
 
@@ -54,11 +54,11 @@ pub fn time_tag(secs: i64) -> str {
     "<time datetime=\"$day\">$number ${MONTHS[(month + 11) % 12]} ${day[0..4]}</time>"
 }
 
-fn head(title: str, app: bool) -> str { themed_head(title, app, "", "en") }
+fn head(title: str, app: bool) -> str { themed_head(title, app, "", "en", false) }
 
-fn themed_head(title: str, app: bool, theme: str, lang: str) -> str {
+fn themed_head(title: str, app: bool, theme: str, lang: str, rtl: bool) -> str {
     let dark = theme == "blood"
-    "<!doctype html><html lang=\"$lang\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content\"><meta name=\"color-scheme\" content=\"${if dark { "dark" } else { "light dark" }}\"><title>${esc(title)}</title><link rel=\"icon\" href=\"/static/icon.svg\"><link rel=\"apple-touch-icon\" href=\"/static/apple-touch-icon.png\"><link rel=\"manifest\" href=\"/static/site.webmanifest\"><meta name=\"theme-color\" content=\"${if dark { "#0a0a0a" } else { "#ffffff" }}\" media=\"(prefers-color-scheme: light)\"><meta name=\"theme-color\" content=\"${if dark { "#0a0a0a" } else { "#10141f" }}\" media=\"(prefers-color-scheme: dark)\"><link rel=\"stylesheet\" href=\"/static/style.css\">${if app { "<link rel=\"stylesheet\" href=\"/static/write.css\">" } else { "" }}${if theme.is_empty() { "" } else { "<link rel=\"stylesheet\" href=\"/static/theme-$theme.css\">" }}"
+    "<!doctype html><html lang=\"$lang\"${if rtl { " dir=\"rtl\"" } else { "" }}><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content\"><meta name=\"color-scheme\" content=\"${if dark { "dark" } else { "light dark" }}\"><title>${esc(title)}</title><link rel=\"icon\" href=\"/static/icon.svg\"><link rel=\"apple-touch-icon\" href=\"/static/apple-touch-icon.png\"><link rel=\"manifest\" href=\"/static/site.webmanifest\"><meta name=\"theme-color\" content=\"${if dark { "#0a0a0a" } else { "#ffffff" }}\" media=\"(prefers-color-scheme: light)\"><meta name=\"theme-color\" content=\"${if dark { "#0a0a0a" } else { "#10141f" }}\" media=\"(prefers-color-scheme: dark)\"><link rel=\"stylesheet\" href=\"/static/style.css\">${if app { "<link rel=\"stylesheet\" href=\"/static/write.css\">" } else { "" }}${if theme.is_empty() { "" } else { "<link rel=\"stylesheet\" href=\"/static/theme-$theme.css\">" }}"
 }
 
 /// A blog's home: "/" on its own subdomain, "/@name" (no closing slash) otherwise.
@@ -81,7 +81,7 @@ fn nav(blog: Blog, base: str) -> str {
 /// Every blog links back to the site's front page. `front` is the site's address for a blog on
 /// its own subdomain, or "" where "/" already leads there.
 fn public_page(blog: Blog, base: str, front: str, title: str, meta: str, main: str) -> str {
-    "${themed_head(title, false, blog.theme, blog.page_lang())}$meta<link rel=\"alternate\" type=\"application/rss+xml\" href=\"$base/feed.xml\"></head><body>${nav(blog, base)}<main>$main</main><footer><a href=\"$base/feed.xml\">RSS</a> <a href=\"${esc(front)}/\">capillary home</a></footer></body></html>"
+    "${themed_head(title, false, blog.theme, blog.page_lang(), blog.right_to_left())}$meta<link rel=\"alternate\" type=\"application/rss+xml\" href=\"$base/feed.xml\"></head><body>${nav(blog, base)}<main>$main</main><footer><a href=\"$base/feed.xml\">RSS</a> <a href=\"${esc(front)}/\">capillary home</a></footer></body></html>"
 }
 
 /// Published posts (not pages), newest first.
