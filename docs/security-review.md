@@ -10,6 +10,11 @@ the app's own code. The TLS, HTTP and database libraries, and the proxy in front
 | Medium | A feed rendered every published post, up to 15 MB of text, for anyone who asked, and one request is handled at a time. It now carries the newest 20. |
 | Medium | Each image view, including made-up file names, read all of a blog's published text. The list of images is checked first, and only posts that mention the file are read. |
 
+## Fixed since
+
+Signing out now cancels that session's cookie, and a site on HTTPS sends
+`Strict-Transport-Security` (both 0.1.34).
+
 ## Open
 
 No high findings. One medium finding, that a deleted blog's name could be taken again, was fixed in
@@ -17,8 +22,6 @@ No high findings. One medium finding, that a deleted blog's name could be taken 
 
 | Severity | Finding |
 |---|---|
-| Low | Signing out clears the cookie but does not cancel it. A copied cookie works for up to 30 days, until the password changes. |
-| Low | The app sends no `Strict-Transport-Security` header; set it in the proxy of a public site. |
 | Low | Without `CAPILLARY_TRUST_PROXY`, someone can use up another writer's sign-in tries and lock them out for ten minutes. |
 | Low | A stalled database query holds every other request for up to five seconds. |
 

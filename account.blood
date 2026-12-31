@@ -12,6 +12,8 @@ pub struct Account {
     pub blog: Blog
     /// A hash of the code that lets the writer set a new password, or empty without one.
     pub recovery: Vec<u8> = []
+    /// Sessions that signed out before they ran out, as `expires:nonce`.
+    pub signed_out: Vec<str> = []
 }
 
 /// Names that would be mistaken for part of the site.
@@ -49,9 +51,29 @@ pub fn Account.accepts(account: Account, password: str) -> bool {
     !given.is_empty() && std.crypto.ct_eq(given, account.hash)
 }
 
+/// How many signed-out sessions are remembered. Past it the oldest is forgotten, and its
+/// cookie works again until it runs out.
+pub const MAX_SIGNED_OUT: u64 = 100
+
+/// `list` with `session` added, and without those that have run out by `now`, whose cookies
+/// are refused anyway.
+pub fn signed_out_with(list: Vec<str>, session: str, now: i64) -> Vec<str> {
+    let kept: Vec<str> = []
+    for s in list {
+        let at = s.find(":") catch { _ => continue }
+        let expires: view str = s[0..at]
+        if (std.num.parse_i64(expires) ?? 0) > now && s != session { kept.push(s.clone()) }
+    }
+    kept.push(session.clone())
+    if kept.len() <= MAX_SIGNED_OUT { return kept }
+    let newest: Vec<str> = []
+    for i in kept.len() - MAX_SIGNED_OUT..kept.len() { newest.push(kept[i].clone()) }
+    newest
+}
+
 pub fn Account.new(name: str, password: str, salt: Vec<u8>, created: i64) -> Account {
     let hash = hash_password(password, salt.clone())
-    Account { name: name.clone(), salt: salt.clone(), hash, created, suspended: false, blog: Blog.empty(name), recovery: [] }
+    Account { name: name.clone(), salt: salt.clone(), hash, created, suspended: false, blog: Blog.empty(name), recovery: [], signed_out: [] }
 }
 
 /// Letters and digits that can't be mistaken for each other when copied by hand.

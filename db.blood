@@ -298,6 +298,19 @@ pub layer Store.Postgres(move config: pg.Config): Store needs { std.sys.Net, std
         })
     }
 
+    fn set_signed_out(name: str, sessions: Vec<str>) fails { Down } {
+        std.sync.Shared.with_mutex(idle, { mut c =>
+            // Splits the row first, if it still holds posts, as `put` does.
+            if load(server, mut c, name)?.is_none() { return }
+            let found = rows(server, mut c, "SELECT doc FROM accounts WHERE name = $1", [pg.Param.text(name)])?
+            if one(found) is .Some(doc) {
+                let account = decode_account(doc)?
+                account.signed_out = sessions.clone()
+                let _ = rows(server, mut c, "UPDATE accounts SET doc = $2 WHERE name = $1", [pg.Param.text(name), pg.Param.text(std.json.encode(account))])?
+            }
+        })
+    }
+
     fn remove(name: str) fails { Down } {
         let _ = std.sync.Shared.with_mutex(idle, { mut c => rows(server, mut c, "WITH gone AS (DELETE FROM accounts WHERE name = $1 RETURNING name) INSERT INTO closed_names (name) SELECT name FROM gone ON CONFLICT DO NOTHING", [pg.Param.text(name)])? })
     }
