@@ -137,6 +137,8 @@ node bench/run.mjs                    # speed and size, see PERFORMANCE.md
 - Posts and pages in Markdown, a home page, RSS. Readers get no JavaScript.
 - Add photos from the phone with the image button or `/photo`. The editor shrinks them to under 1 MB and
   drops their location before sending (animated GIFs go as they are). Up to 200 images per blog.
+  **Download all images**, on the images page, has the browser zip them. For that the bucket must
+  let the site's pages read it (CORS): Neon's buckets do by default, R2 needs a rule allowing `GET`.
   The address ends with the picture's size (`#800x600`), so pages can leave room for it.
   Readers can load an image only while something published uses it; otherwise only its writer can.
 - Each blog has a theme, chosen in **Blog settings**: **Paper** (light or dark, the default) or **Blood**
@@ -174,6 +176,7 @@ node bench/run.mjs                    # speed and size, see PERFORMANCE.md
 | `static/edit.js` | Editing operations, pure and tested |
 | `static/sync.js` | Telling our own saves from someone else's, pure and tested |
 | `static/editor.js` | Autosave, recovery, keyboard handling |
+| `static/zip.js`, `static/download.js` | All of a blog's images as one file |
 | `static/signup.js` | Shows the new blog's address as you type |
 
 ## Storage caveats
@@ -191,7 +194,7 @@ holds up everyone.
 
 ## Not yet
 
-Resetting a forgotten password (there is no email), custom domains, images in the JSON download, opening the editor with no connection (no service worker), custom themes, search of post
+Resetting a forgotten password (there is no email), custom domains, opening the editor with no connection (no service worker), custom themes, search of post
 text, importing an export.
 
 ## Later: AI

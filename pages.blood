@@ -1,7 +1,7 @@
 namespace capillary
 
 /// Shown in the footer. Keep it the same as `version` in `package.blood`.
-pub const VERSION: str = "0.1.35"
+pub const VERSION: str = "0.1.36"
 
 fn esc(s: str) -> str { html.escape_text(s) }
 
@@ -266,7 +266,12 @@ pub fn terms_page(contact: str) -> str {
 /// Every image a writer has added, with a way to remove those no post uses.
 pub fn images_page(account: Account, files: Vec<str>, message: str) -> str {
     let out = "<h1>Images</h1>${problem(message)}<p class=\"hint\">${files.len()} of $MAX_IMAGES. <a href=\"/write\">Back to your posts</a></p>"
-    if files.is_empty() { out.push("<p class=\"empty\">No images yet. Add one from the editor.</p>") }
+    if files.is_empty() {
+        out.push("<p class=\"empty\">No images yet. Add one from the editor.</p>")
+    } else {
+        // Shown by the script, which does the work.
+        out.push("<p><button id=\"download\" hidden>Download all images</button></p><p class=\"hint\" id=\"download-status\" role=\"status\"></p><script type=\"module\" src=\"/static/download.js\"></script>")
+    }
     out.push("<ul class=\"images\">")
     for file in files {
         out.push("<li><img src=\"/media/${account.name}/$file\" alt=\"\" loading=\"lazy\">")
@@ -286,7 +291,7 @@ pub fn images_page(account: Account, files: Vec<str>, message: str) -> str {
 pub fn account_page(name: str, is_owner: bool, message: str, saved: bool) -> str {
     let out = "<h1>Account</h1>${problem(message)}"
     if saved { out.push("<p class=\"hint\" role=\"status\">Password changed. Other devices have been signed out.</p>") }
-    out.push("<p>Signed in as <strong>${esc(name)}</strong>. <a href=\"/write\">Back to your posts</a></p><h2>Your writing</h2><p><a class=\"button\" href=\"/write/account/export\">Download everything (JSON)</a></p>")
+    out.push("<p>Signed in as <strong>${esc(name)}</strong>. <a href=\"/write\">Back to your posts</a></p><h2>Your writing</h2><p><a class=\"button\" href=\"/write/account/export\">Download everything you wrote (JSON)</a></p><p><a href=\"/write/images\">Download your images</a></p>")
     if is_owner {
         out.push("<h2>Password</h2><p class=\"hint\">The owner's password is set with CAPILLARY_PASSWORD on the server.</p>")
     } else {
