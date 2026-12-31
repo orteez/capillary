@@ -181,10 +181,13 @@ fn secured(site: Site, move answer: http.Response) -> http.Response {
     answer.with_header("Strict-Transport-Security", "max-age=31536000")
 }
 
-fn page_response(status: u16, move body: str) -> http.Response {
+fn page_response(status: u16, move body: str) -> http.Response { page_reaching(status, move body, "'self'") }
+
+/// A page whose scripts may fetch from `reach`.
+fn page_reaching(status: u16, move body: str, reach: str) -> http.Response {
     http.Response.text(status, move body)
         .with_content_type("text/html; charset=utf-8")
-        .with_header("Content-Security-Policy", "default-src 'none'; style-src 'self'; font-src 'self'; script-src 'self'; img-src 'self' https: data:; manifest-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+        .with_header("Content-Security-Policy", "default-src 'none'; style-src 'self'; font-src 'self'; script-src 'self'; img-src 'self' https: data:; manifest-src 'self'; connect-src $reach; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
         .with_header("X-Content-Type-Options", "nosniff")
         .with_header("Referrer-Policy", "strict-origin-when-cross-origin")
 }
@@ -216,7 +219,7 @@ fn asset(site: Site, name: str) -> http.Response needs { std.sys.Fs } {
     let kind = match name {
         "style.css" | "write.css" | "theme-blood.css" => "text/css; charset=utf-8"
         "anton.woff2" | "plex-mono-400.woff2" | "plex-mono-700.woff2" => "font/woff2"
-        "editor.js" | "edit.js" | "sync.js" | "signup.js" | "list.js" | "sw.js" => "text/javascript; charset=utf-8"
+        "editor.js" | "edit.js" | "sync.js" | "signup.js" | "list.js" | "sw.js" | "zip.js" | "download.js" => "text/javascript; charset=utf-8"
         "icon.svg" => "image/svg+xml"
         "site.webmanifest" => "application/manifest+json"
         "apple-touch-icon.png" | "icon-192.png" | "icon-512.png" | "og.png" => "image/png"
@@ -768,7 +771,10 @@ fn answer(config: Site, attempts: std.sync.Shared<std.sync.Mutex<Vec<Attempt>>>,
         }
         return redirect("/write")
     }
-    if route == IMAGES { return private_page(images_page(account, Store.images(name)?, "")) }
+    if route == IMAGES {
+        // Its download script follows each image's address into the bucket.
+        return page_reaching(200, images_page(account, Store.images(name)?, ""), "'self' https:").with_header("Cache-Control", "no-store")
+    }
     if route == DROP_IMAGE {
         let file = field(http.Form.parse(body_text(req)), "file")
         let held = Store.images(name)?
