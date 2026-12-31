@@ -42,6 +42,8 @@ pub service Store {
     fn set_password(name: str, salt: Vec<u8>, hash: Vec<u8>) fails { Down }
     /// Changes only the hash of the recovery code.
     fn set_recovery(name: str, hash: Vec<u8>) fails { Down }
+    /// Changes only the list of sessions that signed out.
+    fn set_signed_out(name: str, sessions: Vec<str>) fails { Down }
     /// Removes the account and its list of images. The name is never given out again, so old
     /// links and feed readers can't reach a stranger.
     fn remove(name: str) fails { Down }
@@ -159,6 +161,12 @@ pub layer Store.Memory: Store {
     fn set_recovery(name: str, hash: Vec<u8>) {
         std.sync.Shared.with_mutex(all, { mut a =>
             if position(a, name) is .Some(i) { a[i].recovery = hash.clone() }
+        })
+    }
+
+    fn set_signed_out(name: str, sessions: Vec<str>) {
+        std.sync.Shared.with_mutex(all, { mut a =>
+            if position(a, name) is .Some(i) { a[i].signed_out = sessions.clone() }
         })
     }
 

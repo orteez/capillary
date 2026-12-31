@@ -415,6 +415,41 @@ test "a writer says what language their blog is in, and readers' pages say so" {
     }
 }
 
+test "signing out ends that session and no other, even for a copy of its cookie" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, Blobs.Memory, std.sys.Stdio.Null, App(test_site(false)) } {
+        let phone = joined("ada")
+        // The fixed random source gives every sign-in the same nonce, so the second session
+        // is made here, with one of its own.
+        let value: view str = phone["Cookie: capillary=".len()..phone.len() - 2]
+        let payload = http.Cookie.verify(std.bytes.of_str("k"), value.to_owned()) ?? ""
+        let parts = payload.split(" ")
+        let other = http.Cookie.sign(std.bytes.of_str("k"), "${parts[0]} ${parts[1]} ${parts[2]} another")
+        let laptop = "Cookie: capillary=$other\r\n"
+        assert laptop != phone
+        assert http.call(.Get, "/write", phone).status == 200
+        assert http.call(.Post, "/write/logout", phone).status == 303
+        assert http.call(.Get, "/write", phone).status != 200
+        assert http.call(.Get, "/write", laptop).status == 200
+    }
+}
+
+test "only sessions that could still be used are remembered as signed out" {
+    let old: Vec<str> = []
+    old.push("50:gone")
+    old.push("200:kept")
+    let list = signed_out_with(old, "300:new", 100)
+    assert list.len() == 2 && list[0] == "200:kept" && list[1] == "300:new"
+    for i in 0..MAX_SIGNED_OUT { list = signed_out_with(list, "400:n$i", 100) }
+    assert list.len() == MAX_SIGNED_OUT && !list.contains("200:kept")
+}
+
+test "a site on HTTPS tells the browser to keep to it" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, Blobs.Memory, std.sys.Stdio.Null, App(test_site(false)) } {
+        assert (http.call(.Get, "/privacy").header("strict-transport-security") ?? "") == "max-age=31536000"
+        assert (http.call(.Get, "/no/such/page").header("strict-transport-security") ?? "") == "max-age=31536000"
+    }
+}
+
 test "a writer picks a theme, and only their readers get it" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, Blobs.Memory, std.sys.Stdio.Null, App(test_site(false)) } {
         let ada = joined("ada")

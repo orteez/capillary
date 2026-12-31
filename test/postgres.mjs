@@ -83,6 +83,12 @@ if (pass === 'first') {
   await expect(200, '/@bea')
 } else {
   const ada = await signIn('ada', 'second-password')
+  // A signed-out cookie is refused, and another session of the same writer goes on.
+  const gone = await signIn('ada', 'second-password')
+  await expect(200, '/write', { cookie: gone })
+  await expect(303, '/write/logout', { cookie: gone, method: 'POST' })
+  assert.notEqual((await send('/write', { cookie: gone })).status, 200)
+  await expect(200, '/write', { cookie: ada })
   assert.match((await expect(200, '/@ada/walk')).text, /quoted/)
   const series = (await expect(200, '/@ada?series=long+%22walks%22+%5C+1')).text
   assert.match(series, /<h1>Long &quot;walks&quot; \\ 1<\/h1>/)

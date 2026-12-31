@@ -175,6 +175,12 @@ fn visitor(site: Site, req: http.Request) -> str {
     last.clone()
 }
 
+/// Tells a browser that came over HTTPS to use nothing else from then on.
+fn secured(site: Site, move answer: http.Response) -> http.Response {
+    if !site.base_url.starts_with("https://") { return answer }
+    answer.with_header("Strict-Transport-Security", "max-age=31536000")
+}
+
 fn page_response(status: u16, move body: str) -> http.Response {
     http.Response.text(status, move body)
         .with_content_type("text/html; charset=utf-8")
@@ -247,16 +253,27 @@ fn fingerprint(account: Account) -> str {
     "${account.created}-$sum"
 }
 
-fn session(site: Site, req: http.Request) -> Option<Account> needs { Store, std.sys.Clock } fails { Down } {
+/// What a request's cookie says, if this site signed it and it hasn't run out: whose it is,
+/// the password it was made under, and the name of this one session.
+struct Token { name: str, fingerprint: str, id: str }
+
+fn token(site: Site, req: http.Request) -> Option<Token> needs { std.sys.Clock } {
     let .Some(header) = req.header("cookie") else { return .None }
     let .Some(value) = http.Cookie.get(header, COOKIE) else { return .None }
     let .Some(payload) = http.Cookie.verify(site.key, value) else { return .None }
     let parts = payload.split(" ")
-    if parts.len() != 3 { return .None }
+    // Three parts is a cookie from before sessions had a nonce.
+    if parts.len() != 3 && parts.len() != 4 { return .None }
     let expires = std.num.parse_i64(parts[1]) ?? 0
     if expires <= now_secs() { return .None }
-    let .Some(account) = open_account(parts[0])? else { return .None }
-    if fingerprint(account) != parts[2] { return .None }
+    let nonce = if parts.len() == 4 { parts[3].clone() } else { "" }
+    .Some(Token { name: parts[0].clone(), fingerprint: parts[2].clone(), id: "${parts[1]}:$nonce" })
+}
+
+fn session(site: Site, req: http.Request) -> Option<Account> needs { Store, std.sys.Clock } fails { Down } {
+    let .Some(t) = token(site, req) else { return .None }
+    let .Some(account) = open_account(t.name)? else { return .None }
+    if fingerprint(account) != t.fingerprint || account.signed_out.contains(t.id) { return .None }
     .Some(move account)
 }
 
@@ -267,12 +284,20 @@ fn session_cookie(site: Site, value: str, max_age: u64) -> str {
 }
 
 /// The cookie that signs `account` in.
-fn signed_in_cookie(site: Site, account: Account) -> str needs { std.sys.Clock } {
-    let token = http.Cookie.sign(site.key, "${account.name} ${now_secs() + SESSION_SECS} ${fingerprint(account)}")
+fn signed_in_cookie(site: Site, account: Account) -> str needs { std.sys.Clock, std.sys.Random } {
+    // Tells this sign-in from another in the same second, so one can be signed out alone.
+    let nonce: str = ""
+    try {
+        let random = std.sys.Random.bytes(8)?
+        std.enc.push_hex(mut nonce, random.view_of(), 8)
+    } catch {
+        std.os.Errno { .. } => {}
+    }
+    let token = http.Cookie.sign(site.key, "${account.name} ${now_secs() + SESSION_SECS} ${fingerprint(account)} $nonce")
     session_cookie(site, token, SESSION_SECS.to_u64())
 }
 
-fn sign_in(site: Site, account: Account, to: str) -> http.Response needs { std.sys.Clock } {
+fn sign_in(site: Site, account: Account, to: str) -> http.Response needs { std.sys.Clock, std.sys.Random } {
     redirect(to).with_header("Set-Cookie", signed_in_cookie(site, account))
 }
 
@@ -722,7 +747,13 @@ fn answer(config: Site, attempts: std.sync.Shared<std.sync.Mutex<Vec<Attempt>>>,
         }
         return redirect("/write")
     }
-    if route == LOGOUT { return redirect("/").with_header("Set-Cookie", session_cookie(config, "", 0)) }
+    if route == LOGOUT {
+        // Clearing the cookie isn't enough: a copy of it would go on working.
+        if token(config, req) is .Some(t) {
+            Store.set_signed_out(name, signed_out_with(account.signed_out, t.id, now_secs()))?
+        }
+        return redirect("/").with_header("Set-Cookie", session_cookie(config, "", 0))
+    }
     if route == SUSPEND {
         if name != config.owner { return http.Response.status(403) }
         let target = field(http.Form.parse(body_text(req)), "name")
@@ -835,13 +866,13 @@ pub layer App(move site: Site): http.App needs { Store, Blobs, std.sys.Clock, st
     }
 
     fn handle(mut req: http.Request) -> http.Response {
-        if http.unmatched_response(req) is .Some(answer) { return unmatched(req, move answer) }
+        if http.unmatched_response(req) is .Some(answer) { return secured(config, unmatched(req, move answer)) }
         let made = answer(config, attempts, req) catch {
             Down { why } => {
                 std.sys.Stdio.eprintln("capillary: $why")
                 http.Response.text(503, "The site can't reach its storage just now. Try again shortly.")
             }
         }
-        deliver(req, move made)
+        secured(config, deliver(req, move made))
     }
 }
