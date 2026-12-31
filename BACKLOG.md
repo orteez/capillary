@@ -8,10 +8,10 @@ measurements in [PERFORMANCE.md](PERFORMANCE.md), and what counts as success in
       library's threaded server can't be given the database, and several processes would multiply
       the sign-in limits, for waits of tens of milliseconds today
 - [ ] Backups copied off the machine (needs a destination)
-- [ ] Images in R2 not downloaded again on every view
 
 ## Done
 
+- [x] Images in a bucket not downloaded again on every view
 - [x] Privacy page says where images really are
 - [x] Nightly backups (a restore of the database was tried)
 - [x] Accented titles make readable addresses
