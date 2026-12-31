@@ -711,7 +711,7 @@ fn answer(config: Site, attempts: std.sync.Shared<std.sync.Mutex<Vec<Attempt>>>,
         let form = http.Form.parse(body_text(req))
         // Browsers send form line breaks as CRLF.
         let intro = field(form, "intro").replace("\r\n", "\n")
-        Store.apply(name, .Settings { title: field(form, "title"), intro, listed: field(form, "listed") == "1", theme: field(form, "theme") }, now_secs()) catch {
+        Store.apply(name, .Settings { title: field(form, "title"), intro, listed: field(form, "listed") == "1", theme: field(form, "theme"), lang: field(form, "lang") }, now_secs()) catch {
             EditError.Missing => return http.Response.status(413)
             EditError.Stale => return http.Response.status(413)
             EditError.BadSlug => return http.Response.status(413)

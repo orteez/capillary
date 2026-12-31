@@ -9,8 +9,15 @@ measurements in [PERFORMANCE.md](PERFORMANCE.md), and what counts as success in
       the sign-in limits, for waits of tens of milliseconds today
 - [ ] Backups copied off the machine (needs a destination)
 
+- [ ] Sign-out cancels the cookie, and the public site sends `Strict-Transport-Security` (both open
+      in the security review)
+- [ ] Images load as they are scrolled to, without the text jumping
+- [ ] Images in the download, without holding up other requests
+- [ ] Right-to-left writing
+
 ## Done
 
+- [x] A blog says what language it is in
 - [x] Images in a bucket not downloaded again on every view
 - [x] Privacy page says where images really are
 - [x] Nightly backups (a restore of the database was tried)

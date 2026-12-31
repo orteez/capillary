@@ -1,7 +1,7 @@
 namespace capillary
 
 /// Shown in the footer. Keep it the same as `version` in `package.blood`.
-pub const VERSION: str = "0.1.32"
+pub const VERSION: str = "0.1.33"
 
 fn esc(s: str) -> str { html.escape_text(s) }
 
@@ -24,11 +24,11 @@ pub fn time_tag(secs: i64) -> str {
     "<time datetime=\"$day\">$number ${MONTHS[(month + 11) % 12]} ${day[0..4]}</time>"
 }
 
-fn head(title: str, app: bool) -> str { themed_head(title, app, "") }
+fn head(title: str, app: bool) -> str { themed_head(title, app, "", "en") }
 
-fn themed_head(title: str, app: bool, theme: str) -> str {
+fn themed_head(title: str, app: bool, theme: str, lang: str) -> str {
     let dark = theme == "blood"
-    "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content\"><meta name=\"color-scheme\" content=\"${if dark { "dark" } else { "light dark" }}\"><title>${esc(title)}</title><link rel=\"icon\" href=\"/static/icon.svg\"><link rel=\"apple-touch-icon\" href=\"/static/apple-touch-icon.png\"><link rel=\"manifest\" href=\"/static/site.webmanifest\"><meta name=\"theme-color\" content=\"${if dark { "#0a0a0a" } else { "#ffffff" }}\" media=\"(prefers-color-scheme: light)\"><meta name=\"theme-color\" content=\"${if dark { "#0a0a0a" } else { "#10141f" }}\" media=\"(prefers-color-scheme: dark)\"><link rel=\"stylesheet\" href=\"/static/style.css\">${if app { "<link rel=\"stylesheet\" href=\"/static/write.css\">" } else { "" }}${if theme.is_empty() { "" } else { "<link rel=\"stylesheet\" href=\"/static/theme-$theme.css\">" }}"
+    "<!doctype html><html lang=\"$lang\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content\"><meta name=\"color-scheme\" content=\"${if dark { "dark" } else { "light dark" }}\"><title>${esc(title)}</title><link rel=\"icon\" href=\"/static/icon.svg\"><link rel=\"apple-touch-icon\" href=\"/static/apple-touch-icon.png\"><link rel=\"manifest\" href=\"/static/site.webmanifest\"><meta name=\"theme-color\" content=\"${if dark { "#0a0a0a" } else { "#ffffff" }}\" media=\"(prefers-color-scheme: light)\"><meta name=\"theme-color\" content=\"${if dark { "#0a0a0a" } else { "#10141f" }}\" media=\"(prefers-color-scheme: dark)\"><link rel=\"stylesheet\" href=\"/static/style.css\">${if app { "<link rel=\"stylesheet\" href=\"/static/write.css\">" } else { "" }}${if theme.is_empty() { "" } else { "<link rel=\"stylesheet\" href=\"/static/theme-$theme.css\">" }}"
 }
 
 /// A blog's home: "/" on its own subdomain, "/@name" (no closing slash) otherwise.
@@ -51,7 +51,7 @@ fn nav(blog: Blog, base: str) -> str {
 /// Every blog links back to the site's front page. `front` is the site's address for a blog on
 /// its own subdomain, or "" where "/" already leads there.
 fn public_page(blog: Blog, base: str, front: str, title: str, meta: str, main: str) -> str {
-    "${themed_head(title, false, blog.theme)}$meta<link rel=\"alternate\" type=\"application/rss+xml\" href=\"$base/feed.xml\"></head><body>${nav(blog, base)}<main>$main</main><footer><a href=\"$base/feed.xml\">RSS</a> <a href=\"${esc(front)}/\">capillary home</a></footer></body></html>"
+    "${themed_head(title, false, blog.theme, blog.page_lang())}$meta<link rel=\"alternate\" type=\"application/rss+xml\" href=\"$base/feed.xml\"></head><body>${nav(blog, base)}<main>$main</main><footer><a href=\"$base/feed.xml\">RSS</a> <a href=\"${esc(front)}/\">capillary home</a></footer></body></html>"
 }
 
 /// Published posts (not pages), newest first.
@@ -186,6 +186,7 @@ fn absolute(html: str, home: str, site: str) -> str {
 /// `site` is where uploaded images live; a feed reader needs their whole address.
 pub fn feed(blog: Blog, home: str, site: str) -> str {
     let out = "<?xml version=\"1.0\" encoding=\"utf-8\"?><rss version=\"2.0\"><channel><title>${esc(blog.title)}</title><link>${esc(home)}/</link><description>${esc(blog.title)}</description>"
+    if !blog.page_lang().is_empty() { out.push("<language>${blog.page_lang()}</language>") }
     let posts = published(blog)
     for i in 0..posts.len() {
         if i >= FEED_POSTS { break }
@@ -383,7 +384,12 @@ pub fn list_page(account: Account, address: str, others: Vec<Account>, unrecover
         let chosen = if blog.theme == t.0 { " selected" } else { "" }
         themes.push("<option value=\"${t.0}\"$chosen>${t.1}</option>")
     }
-    out.push("<details><summary>Blog settings</summary><form method=\"post\" action=\"/write/settings\"><label>Title<input name=\"title\" value=\"${esc(blog.title)}\" required></label><label>Home page text, in Markdown<textarea name=\"intro\" rows=\"6\">\n${esc(blog.intro)}</textarea></label><label>Theme<select name=\"theme\">$themes</select></label><label class=\"check\"><input type=\"checkbox\" name=\"listed\" value=\"1\"$listed><span>List on Discover<small>Readers can find your published posts by search and tag.</small></span></label><button class=\"primary\">Save settings</button></form></details>")
+    let languages: str = ""
+    for l in LANGUAGES {
+        let chosen = if blog.lang == l.0 { " selected" } else { "" }
+        languages.push("<option value=\"${l.0}\"$chosen>${l.1}</option>")
+    }
+    out.push("<details><summary>Blog settings</summary><form method=\"post\" action=\"/write/settings\"><label>Title<input name=\"title\" value=\"${esc(blog.title)}\" required></label><label>Home page text, in Markdown<textarea name=\"intro\" rows=\"6\">\n${esc(blog.intro)}</textarea></label><label>Theme<select name=\"theme\">$themes</select></label><label>Language you write in<select name=\"lang\">$languages</select></label><label class=\"check\"><input type=\"checkbox\" name=\"listed\" value=\"1\"$listed><span>List on Discover<small>Readers can find your published posts by search and tag.</small></span></label><button class=\"primary\">Save settings</button></form></details>")
     if !others.is_empty() {
         out.push("<details><summary>All blogs</summary><ul class=\"drafts\">")
         for other in others {

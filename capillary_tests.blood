@@ -399,6 +399,22 @@ test "Discover finds listed blogs by search and tag, and nobody else's" {
     }
 }
 
+test "a writer says what language their blog is in, and readers' pages say so" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, Blobs.Memory, std.sys.Stdio.Null, App(test_site(false)) } {
+        let ada = joined("ada")
+        assert body_of(http.call(.Get, "/@ada")).contains("<html lang=\"en\">")
+        assert http.call(.Post, "/write/settings", ada, "title=Ada&intro=x&lang=fr").status == 303
+        assert body_of(http.call(.Get, "/@ada")).contains("<html lang=\"fr\">")
+        assert body_of(http.call(.Get, "/@ada/feed.xml")).contains("<language>fr</language>")
+        assert http.call(.Post, "/write/settings", ada, "title=Ada&intro=x&lang=und").status == 303
+        assert body_of(http.call(.Get, "/@ada")).contains("<html lang=\"\">")
+        assert !body_of(http.call(.Get, "/@ada/feed.xml")).contains("<language>")
+        // A code that isn't listed never reaches the page.
+        assert http.call(.Post, "/write/settings", ada, "title=Ada&intro=x&lang=%22%3E%3Cb").status == 303
+        assert body_of(http.call(.Get, "/@ada")).contains("<html lang=\"en\">")
+    }
+}
+
 test "a writer picks a theme, and only their readers get it" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, Store.Memory, Blobs.Memory, std.sys.Stdio.Null, App(test_site(false)) } {
         let ada = joined("ada")
