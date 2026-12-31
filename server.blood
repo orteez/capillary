@@ -389,7 +389,11 @@ fn upload(name: str, req: http.Request) -> http.Response needs { std.sys.Stdio, 
     let .Some(kind) = image_kind(req.body_bytes()) else { return http.Response.json(415, Refused { error: "Only JPEG, PNG and GIF images can be added." }) }
     let file = image_name(req.body_bytes(), kind)
     // No host, so it works on the blog's own subdomain and survives a change of domain.
-    let made = Uploaded { url: "/media/$name/$file" }
+    // The size rides after `#`, which is never sent back here, so that a page can leave room
+    // for the picture before it arrives.
+    let url = "/media/$name/$file"
+    if image_size(req.body_bytes()) is .Some((width, height)) { url.push("#${width}x$height") }
+    let made = Uploaded { url }
     let held = Store.images(name)?
     if held.contains(file) { return http.Response.json(200, made) }
     let full = Refused { error: "This blog has as many images as it can hold." }

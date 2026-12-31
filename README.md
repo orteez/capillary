@@ -137,6 +137,7 @@ node bench/run.mjs                    # speed and size, see PERFORMANCE.md
 - Posts and pages in Markdown, a home page, RSS. Readers get no JavaScript.
 - Add photos from the phone with the image button or `/photo`. The editor shrinks them to under 1 MB and
   drops their location before sending (animated GIFs go as they are). Up to 200 images per blog.
+  The address ends with the picture's size (`#800x600`), so pages can leave room for it.
   Readers can load an image only while something published uses it; otherwise only its writer can.
 - Each blog has a theme, chosen in **Blog settings**: **Paper** (light or dark, the default) or **Blood**
   (dark, red and monospaced, after [blood-lang.org](https://blood-lang.org/)).

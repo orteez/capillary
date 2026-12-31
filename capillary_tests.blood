@@ -694,6 +694,27 @@ test "without a bucket, images are kept in the data folder and served from here"
     }
 }
 
+fn bytes_from(values: [u8]) -> Vec<u8> { std.slice.to_vec(values) }
+
+test "an image's size is read from the file, whatever its kind" {
+    let gif = bytes_from(['G', 'I', 'F', '8', '9', 'a', 0x20, 0x03, 0x58, 0x02])
+    assert image_size(gif.view_of()) is .Some((800, 600))
+    let png = bytes_from([0x89, 'P', 'N', 'G', 13, 10, 26, 10, 0, 0, 0, 13, 'I', 'H', 'D', 'R', 0, 0, 0x03, 0x20, 0, 0, 0x02, 0x58])
+    assert image_size(png.view_of()) is .Some((800, 600))
+    // A JPEG with a segment to step over before the frame.
+    let jpg = bytes_from([0xff, 0xd8, 0xff, 0xe0, 0, 4, 1, 2, 0xff, 0xc2, 0, 11, 8, 0x02, 0x58, 0x03, 0x20, 1, 1, 0x11, 0])
+    assert image_size(jpg.view_of()) is .Some((800, 600))
+    assert image_size(bytes_from([0xff, 0xd8, 0xff, 0xe0, 0xff, 0xff]).view_of()) is .None
+    assert image_size(bytes_from(['G', 'I', 'F', '8', '9', 'a', 0, 0, 0, 0]).view_of()) is .None
+}
+
+test "a page leaves room for an uploaded image and loads it when it is near" {
+    let out = markdown("![a cat](/media/ada/x.jpg#800x600) ![far](https://else.where/y.png#1x1)")
+    assert out.contains("<img loading=\"lazy\" decoding=\"async\" width=\"800\" height=\"600\" src=\"/media/ada/x.jpg#800x600\"")
+    assert out.contains("<img loading=\"lazy\" decoding=\"async\" src=\"https://else.where/y.png#1x1\"")
+    assert !markdown("![x](/media/ada/x.jpg#\"onerror)").contains("width=")
+}
+
 test "an image keeps one link for an hour, and it works for at least that much longer" {
     let bucket = Bucket { endpoint: "https://s3.test", bucket: "uploads", key_id: "id", secret: "secret" }
     let start: i64 = 1_369_353_600
