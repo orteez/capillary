@@ -25,7 +25,7 @@ async function expect(status, path, options) {
 const signIn = async (name, password, status = 303) => (await expect(status, '/login', { form: { name, password } })).cookie
 
 // Named by its content, so both passes know its address.
-let image = `/media/ada/${createHash('sha256').update(GIF).digest('hex').slice(0, 32)}.gif`
+let image = `/media/ada/${createHash('sha256').update(GIF).digest('hex').slice(0, 32)}.gif#1x1`
 if (pass === 'first') {
   const owner = await signIn('owner', 'check-password')
   const joined = await expect(200, '/signup', { form: { name: 'ada', password: 'first-password', listed: '1' } })
@@ -55,7 +55,8 @@ if (pass === 'first') {
 
   image = JSON.parse((await expect(200, '/api/images', { cookie: ada, as, raw: GIF })).text).url
   await expect(200, '/api/images', { cookie: ada, as, raw: GIF })
-  const file = image.split('/').at(-1)
+  assert.match(image, /#1x1$/)
+  const file = image.split('/').at(-1).split('#')[0]
   assert.match((await expect(200, '/write/images', { cookie: ada })).text, /1 of 200/)
   await expect(303, '/write/images/delete', { cookie: ada, form: { file } })
   assert.match((await expect(200, '/write/images', { cookie: ada })).text, /0 of 200/)

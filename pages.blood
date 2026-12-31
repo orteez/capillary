@@ -1,12 +1,42 @@
 namespace capillary
 
 /// Shown in the footer. Keep it the same as `version` in `package.blood`.
-pub const VERSION: str = "0.1.34"
+pub const VERSION: str = "0.1.35"
 
 fn esc(s: str) -> str { html.escape_text(s) }
 
 /// Markdown to HTML. Raw HTML is escaped and `javascript:` links are refused by `md`.
-pub fn markdown(s: str) -> str { md.to_html_with(s, md.Options.gfm()) }
+pub fn markdown(s: str) -> str { sized_images(md.to_html_with(s, md.Options.gfm())) }
+
+/// Has every image load as it comes into view, and gives an uploaded one the size written
+/// after `#` in its address, so the text doesn't move when it arrives. Raw HTML is escaped,
+/// so only the Markdown's own images begin this way.
+fn sized_images(html: str) -> str {
+    let parts = html.split("<img src=\"")
+    let out: str = ""
+    for i in 0..parts.len() {
+        if i > 0 {
+            out.push("<img loading=\"lazy\" decoding=\"async\"")
+            out.push(size_attributes(parts[i].clone()))
+            out.push(" src=\"")
+        }
+        out.push(parts[i].clone())
+    }
+    out
+}
+
+/// ` width="…" height="…"` for what follows `src="`, or "" without a size.
+fn size_attributes(rest: str) -> str {
+    let address = rest.split("\"")[0].clone()
+    let halves = address.split("#")
+    if !address.starts_with("/media/") || halves.len() != 2 { return "" }
+    let sides = halves[1].split("x")
+    if sides.len() != 2 { return "" }
+    let width = std.num.parse_u64(sides[0].clone()) ?? 0
+    let height = std.num.parse_u64(sides[1].clone()) ?? 0
+    if width == 0 || height == 0 { return "" }
+    " width=\"$width\" height=\"$height\""
+}
 
 fn date(secs: i64) -> str {
     let full = std.time.format_rfc3339(std.time.Timestamp { ns: secs * 1_000_000_000 })

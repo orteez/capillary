@@ -22,6 +22,40 @@ pub fn image_kind(bytes: [u8]) -> Option<str> {
     .None
 }
 
+/// The largest side believed. A size past it is taken for a broken or lying file.
+const MAX_SIDE: u64 = 20_000
+
+fn two(bytes: [u8], at: u64) -> u64 { bytes[at].to_u64() * 256 + bytes[at + 1].to_u64() }
+
+/// The width and height in pixels that the file says it has, if they can be found.
+pub fn image_size(bytes: [u8]) -> Option<(u64, u64)> {
+    let .Some(kind) = image_kind(bytes) else { return .None }
+    let width: u64 = 0
+    let height: u64 = 0
+    if kind == "png" && bytes.len >= 24 {
+        width = two(bytes, 16) * 65_536 + two(bytes, 18)
+        height = two(bytes, 20) * 65_536 + two(bytes, 22)
+    } else if kind == "gif" && bytes.len >= 10 {
+        width = bytes[7].to_u64() * 256 + bytes[6].to_u64()
+        height = bytes[9].to_u64() * 256 + bytes[8].to_u64()
+    } else if kind == "jpg" {
+        // Segments follow one another, each with its length, until the one that describes
+        // the frame.
+        let at: u64 = 2
+        while at + 9 <= bytes.len && bytes[at] == 0xff {
+            let marker = bytes[at + 1]
+            if marker >= 0xc0 && marker <= 0xcf && marker != 0xc4 && marker != 0xc8 && marker != 0xcc {
+                height = two(bytes, at + 5)
+                width = two(bytes, at + 7)
+                break
+            }
+            at += if marker == 0xff { 1 } else { 2 + two(bytes, at + 2) }
+        }
+    }
+    if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE { return .None }
+    .Some((width, height))
+}
+
 /// Named by content, so the same picture is kept once and a name can't be guessed.
 pub fn image_name(bytes: [u8], kind: str) -> str {
     let sum = std.crypto.sha256(bytes)
