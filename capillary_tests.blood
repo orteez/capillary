@@ -409,6 +409,10 @@ test "a writer says what language their blog is in, and readers' pages say so" {
         assert http.call(.Post, "/write/settings", ada, "title=Ada&intro=x&lang=und").status == 303
         assert body_of(http.call(.Get, "/@ada")).contains("<html lang=\"\">")
         assert !body_of(http.call(.Get, "/@ada/feed.xml")).contains("<language>")
+        // One written right to left is laid out that way, and no other is.
+        assert http.call(.Post, "/write/settings", ada, "title=Ada&intro=x&lang=ar").status == 303
+        assert body_of(http.call(.Get, "/@ada")).contains("<html lang=\"ar\" dir=\"rtl\">")
+        assert !body_of(http.call(.Get, "/write", ada)).contains("dir=\"rtl\"")
         // A code that isn't listed never reaches the page.
         assert http.call(.Post, "/write/settings", ada, "title=Ada&intro=x&lang=%22%3E%3Cb").status == 303
         assert body_of(http.call(.Get, "/@ada")).contains("<html lang=\"en\">")

@@ -86,9 +86,18 @@ pub fn is_theme(name: str) -> bool {
 }
 
 /// The languages a writer can say their blog is in, as (code, its own name). Screen readers
-/// and translators go by it. Those written right to left are left out, as the pages aren't
-/// laid out for them. "und" says nothing, for a language not listed.
-pub const LANGUAGES: [(str, str); 19] = [("", "English"), ("es", "Español"), ("fr", "Français"), ("de", "Deutsch"), ("pt", "Português"), ("it", "Italiano"), ("nl", "Nederlands"), ("sv", "Svenska"), ("pl", "Polski"), ("tr", "Türkçe"), ("ru", "Русский"), ("uk", "Українська"), ("el", "Ελληνικά"), ("hi", "हिन्दी"), ("id", "Bahasa Indonesia"), ("vi", "Tiếng Việt"), ("zh", "中文"), ("ja", "日本語"), ("und", "Another language")]
+/// and translators go by it, and the pages of those in `RIGHT_TO_LEFT` are laid out that way.
+/// "und" says nothing, for a language not listed.
+pub const LANGUAGES: [(str, str); 23] = [("", "English"), ("es", "Español"), ("fr", "Français"), ("de", "Deutsch"), ("pt", "Português"), ("it", "Italiano"), ("nl", "Nederlands"), ("sv", "Svenska"), ("pl", "Polski"), ("tr", "Türkçe"), ("ru", "Русский"), ("uk", "Українська"), ("el", "Ελληνικά"), ("hi", "हिन्दी"), ("id", "Bahasa Indonesia"), ("vi", "Tiếng Việt"), ("zh", "中文"), ("ja", "日本語"), ("ar", "العربية"), ("he", "עברית"), ("fa", "فارسی"), ("ur", "اردو"), ("und", "Another language")]
+
+const RIGHT_TO_LEFT: [str; 4] = ["ar", "he", "fa", "ur"]
+
+pub fn Blog.right_to_left(blog: Blog) -> bool {
+    for code in RIGHT_TO_LEFT {
+        if blog.lang == code { return true }
+    }
+    false
+}
 
 pub fn is_language(code: str) -> bool {
     for l in LANGUAGES {

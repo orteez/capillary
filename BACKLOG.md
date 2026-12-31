@@ -9,10 +9,10 @@ measurements in [PERFORMANCE.md](PERFORMANCE.md), and what counts as success in
       the sign-in limits, for waits of tens of milliseconds today
 - [ ] Backups copied off the machine (needs a destination)
 
-- [ ] Right-to-left writing
 
 ## Done
 
+- [x] Right-to-left writing: Arabic, Hebrew, Persian and Urdu
 - [x] All images as one download, put together by the browser
 - [x] Images load as they are scrolled to, with room left for newly added ones
 - [x] Sign-out cancels the cookie, and HTTPS sites send `Strict-Transport-Security`
